@@ -1,0 +1,25 @@
+{
+  "schema": "rtttl-v1-sampler-pair-v1",
+  "source_pins": {
+    "A": {
+      "commit": "0b327f313afb2dc5481d96b8cd4e36b249da98da",
+      "files": {
+        "web/package.json": "d0bd6f38c8caf06cc594948c9a0535f6db66be56f7f5cf98d845143b0c394486",
+        "web/src/sampler.js": "9ad3da2313c9271e6c62dceee8eac728588c51144c1db9a791d06fdf4ebb2999",
+        "web/src/profiles.js": "42db4403303e993d2ca20fe5cd3121bf61b5157c605fc153e9542f8ce2915ff1",
+        "web/src/rtttl.js": "9e91fccc993307aaeb73cf7878f7795590dfba7868a42fa3366edc21c236bdd1"
+      }
+    },
+    "B": {
+      "commit": "c0a4851014c6a4f9ce87f52e0dc980f1b1ac4b6b",
+      "files": {
+        "web/package.json": "d0bd6f38c8caf06cc594948c9a0535f6db66be56f7f5cf98d845143b0c394486",
+        "web/src/sampler.js": "db09bb00d3dd7ea9d03551b825f9360d21f1a0444d7f6cacb1807804390e781c",
+        "web/src/profiles.js": "15bd14a08a6101a435ff5196ec3070301b3044ba81e22765094cbd3a2773d686",
+        "web/src/rtttl.js": "9e91fccc993307aaeb73cf7878f7795590dfba7868a42fa3366edc21c236bdd1",
+        "web/src/sampling-evidence.js": "2519526a172422cd217983e095a1d7e982a19557a28a0dd2338c45f96c840cab",
+        "web/src/key-context.js": "a187ab83eb4bb5c028da83c042e775495657494d511e80f0e141c15c7d7dc8e7"
+      }
+    }
+  }
+}

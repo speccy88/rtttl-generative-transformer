@@ -11,7 +11,7 @@ import struct
 import stat
 import zipfile
 import xml.etree.ElementTree as ET
-from .rtttl import Event, Song, DURATIONS, parse_rtttl
+from .rtttl import Event, Song, DURATIONS, MIN_PITCH, MAX_PITCH, parse_rtttl
 
 MAX_BYTES = 2_000_000
 MAX_EVENTS = 4096
@@ -255,14 +255,32 @@ def vlq(raw,pos):
         if not b&128:return value,pos
     raise AdapterError("invalid_midi_vlq")
 
+def midi_codec_tempo(microseconds, fallback):
+    values=set(microseconds)
+    need(len(values)<=1,"tempo_change")
+    if not values:return tempo([],fallback)+(None,)
+    us=values.pop();need(type(us) is int and us>0,"invalid_midi_tempo")
+    exact=Fraction(60_000_000,us)
+    nearest=int(exact+Fraction(1,2))
+    need(25<=nearest<=900 and int(Fraction(60_000_000,nearest)+Fraction(1,2))==us,"fractional_bpm")
+    basis="source-explicit" if exact.denominator==1 else "source-midi-integer-bpm-roundtrip"
+    return nearest,basis,us
+
+def uniform_octave_offset(pitches):
+    need(bool(pitches) and all(type(p) is int and 0<=p<=127 for p in pitches),"invalid_midi_pitch")
+    options=sorted(range(-120,121,12),key=lambda n:(abs(n),n))
+    offset=next((x for x in options if min(pitches)+x>=MIN_PITCH and max(pitches)+x<=MAX_PITCH),None)
+    need(offset is not None,"pitch_out_of_rtttl_range")
+    return offset
+
 def read_midi(raw,fallback):
     need(len(raw)>=14 and raw[:8]==b"MThd\x00\x00\x00\x06","unsupported_midi_header")
     fmt,num,ppq=struct.unpack(">HHH",raw[8:14]);need(fmt in (0,1) and 1<=num<=32 and 0<ppq<32768,"unsupported_midi_format")
-    pos=14;tracks=[];tempos=[];meters=set();keys=set()
+    pos=14;tracks=[];tempos=[];meters=set();keys=set();gain_initializations=0;gain_reassertions=0
     for _ in range(num):
         need(pos+8<=len(raw) and raw[pos:pos+4]==b"MTrk","invalid_midi_track")
         size=struct.unpack(">I",raw[pos+4:pos+8])[0];pos+=8;need(pos+size<=len(raw),"truncated_midi_track")
-        track=raw[pos:pos+size];pos+=size;i=0;tick=0;running=None;active=None;notes=[];channels=set();ended=False
+        track=raw[pos:pos+size];pos+=size;i=0;tick=0;running=None;active=None;notes=[];channels=set();ended=False;gain_initialized=set();started_channels=set()
         while i<len(track):
             delta,i=vlq(track,i);tick+=delta;need(tick<100_000_000 and i<len(track),"midi_tick_limit")
             status=track[i]
@@ -271,7 +289,7 @@ def read_midi(raw,fallback):
             if status==255:
                 need(i<len(track),"truncated_meta");kind=track[i];i+=1;n,i=vlq(track,i);need(i+n<=len(track),"truncated_meta");v=track[i:i+n];i+=n
                 if kind==47:need(n==0 and i==len(track),"invalid_track_end");ended=True;break
-                if kind==81:need(n==3 and int.from_bytes(v,"big")>0,"invalid_midi_tempo");tempos.append(Fraction(60_000_000,int.from_bytes(v,"big")))
+                if kind==81:need(n==3 and int.from_bytes(v,"big")>0,"invalid_midi_tempo");tempos.append(int.from_bytes(v,"big"))
                 if kind==88:need(n==4 and v[1]<=7,"invalid_midi_meter");meters.add(f"{v[0]}/{2**v[1]}")
                 if kind==89:need(n==2 and v[1] in (0,1),"invalid_midi_key");keys.add(f"{int.from_bytes(v[:1],'big',signed=True)}:{'minor' if v[1] else 'major'}")
             else:
@@ -281,23 +299,32 @@ def read_midi(raw,fallback):
                 if command in (128,144):
                     need(channel!=9,"percussion_not_melody");channels.add(channel)
                     if command==144 and v[1]>0:
+                        started_channels.add(channel)
                         need(active is None,"polyphonic_midi");active=(v[0],tick,channel)
                     else:
                         need(active and active[0]==v[0] and active[2]==channel and tick>active[1],"invalid_midi_note_off")
                         notes.append((active[1],tick,active[0]));active=None
                         need(len(notes)<=MAX_EVENTS,"event_count_out_of_bounds")
+                elif command==176 and v[0]==7 and v[1]==100:
+                    # Only explicitly established constant gain. A later
+                    # identical value is idempotent, not a dynamic expression.
+                    if channel not in gain_initialized:
+                        need(tick==0 and channel not in started_channels,"unsupported_midi_sustain_or_bend")
+                        gain_initialized.add(channel);gain_initializations+=1
+                    else:gain_reassertions+=1
                 elif command in (176,224):raise AdapterError("unsupported_midi_sustain_or_bend")
         need(ended and active is None and len(channels)<=1,"incomplete_or_multichannel_midi")
+        need(gain_initialized.issubset(channels),"unsupported_midi_sustain_or_bend")
         if notes:tracks.append((notes,tick))
     need(pos==len(raw) and len(tracks)==1,"ambiguous_midi_tracks")
     need(len(meters)<=1 and len(keys)<=1,"meter_or_key_change")
-    bpm,basis=tempo(tempos,fallback);notes=[];previous=0
-    sequence,end=tracks[0]
+    bpm,basis,us=midi_codec_tempo(tempos,fallback);notes=[];previous=0
+    sequence,end=tracks[0];offset=uniform_octave_offset([p for _,_,p in sequence])
     for start,stop,pitch in sequence:
         if start>previous:notes.append(event(None,Fraction(start-previous,ppq)))
-        notes.append(event(pitch,Fraction(stop-start,ppq)));previous=stop
+        notes.append(event(pitch+offset,Fraction(stop-start,ppq)));previous=stop
     if end>previous:notes.append(event(None,Fraction(end-previous,ppq)))
-    return finish("MIDI",bpm,notes,{"meter":next(iter(meters),None),"key":next(iter(keys),None),"tempo_basis":basis,"transformations":["midi_ticks_exact","gaps_as_exact_rests"],"extraction":"single-note-track"})
+    return finish("MIDI",bpm,notes,{"meter":next(iter(meters),None),"key":next(iter(keys),None),"tempo_basis":basis,"transformations":["midi_ticks_exact","gaps_as_exact_rests","uniform_octave_displacement_only","midi_tempo_microseconds_roundtrip"],"source_tempo_microseconds_per_quarter":us,"source_to_rtttl_pitch_offset":offset,"source_pitch_min":min(p for _,_,p in sequence),"source_pitch_max":max(p for _,_,p in sequence),"constant_gain_cc7_value":100 if gain_initializations else None,"constant_gain_initializations":gain_initializations,"constant_gain_reassertions":gain_reassertions,"absolute_gain_not_representable":bool(gain_initializations),"extraction":"single-note-track"})
 
 def adapt(raw, format, fallback_bpm=None):
     need(isinstance(raw,bytes) and 0<len(raw)<=MAX_BYTES,"input_size_limit")

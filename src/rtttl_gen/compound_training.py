@@ -205,7 +205,7 @@ def validate(model,dataset,batch_size,device):
     tot["bits_per_event"]=tot["nll"]/math.log(2)/tot["events"]
     return tot
 
-def train_core(*,model,train,val,config,run,identity,device,stop_after_steps=None,resume=False,stop_requested=lambda:False):
+def train_core(*,model,train,val,config,run,identity,device,stop_after_steps=None,resume=False,stop_requested=lambda:False,loss_fn=compound_loss,collate_fn=collate_compound,validation_fn=validate,group_counts_fn=None):
     """Caller owns device admission and external guard. CPU used only in tests."""
     t=config["training"];seed=config["seed"];micro=t["microbatch"];acc=t["accumulation"]
     batches=math.ceil(len(train)/micro);updates_per_epoch=math.ceil(batches/acc)
@@ -255,15 +255,19 @@ def train_core(*,model,train,val,config,run,identity,device,stop_after_steps=Non
             groups=order[cursor:cursor+acc]
             # Count denominators before forward; no equal microbatch weighting.
             group_events=sum(min(train.context_events-1,len(train.songs[train.windows[i][0]].events)-train.windows[i][1]) for group in groups for i in group)
-            if group_events<=0:raise ValueError("No active original events")
-            optimizer.zero_grad(set_to_none=True);model.train();nll=0.;actual=0
+            group_units=group_events
+            if group_counts_fn is not None:
+                expected_events,group_units=group_counts_fn(train,groups)
+                if expected_events!=group_events:raise ValueError("Original event count mismatch")
+            if group_events<=0 or group_units<=0:raise ValueError("No active original events")
+            optimizer.zero_grad(set_to_none=True);model.train();nll=0.;actual=0;actual_units=0
             for group in groups:
-                b={k:v.to(device) for k,v in collate_compound([train[i] for i in group]).items()}
+                b={k:v.to(device) for k,v in collate_fn([train[i] for i in group]).items()}
                 with torch.autocast(device_type=device.type,dtype=torch.float16,enabled=amp):
-                    r=compound_loss(model,b);loss=r["nll"]/group_events
+                    r=loss_fn(model,b);loss=r["nll"]/group_units
                 if not bool(torch.isfinite(loss)):raise RuntimeError("Nonfinite compound loss")
-                scaler.scale(loss).backward();actual+=r["events"];nll+=r["nll"].detach().item()
-            if actual!=group_events:raise ValueError("Event denominator drift")
+                scaler.scale(loss).backward();actual+=r["events"];actual_units+=r["loss_denominator"];nll+=r["nll"].detach().item()
+            if actual!=group_events or actual_units!=group_units:raise ValueError("Event/loss denominator drift")
             scaler.unscale_(optimizer)
             norm=torch.nn.utils.clip_grad_norm_(model.parameters(),t["gradient_clip"],error_if_nonfinite=True)
             before=scaler.get_scale();scaler.step(optimizer);scaler.update()
@@ -272,13 +276,13 @@ def train_core(*,model,train,val,config,run,identity,device,stop_after_steps=Non
             if device.type=="cuda":torch.cuda.synchronize(device)
             update_seconds=time.monotonic()-update_started
             observed_work_events+=actual
-            event=dict(invocation_id=invocation_id,initial_committed_step=initial_step,step=step,epoch=epoch,events=actual,committed_history_candidate_events=events_seen,nll=nll,gradient_norm=float(norm),lr=optimizer.param_groups[0]["lr"],seconds=update_seconds,events_per_second=actual/update_seconds if update_seconds>0 else None)
+            event=dict(invocation_id=invocation_id,initial_committed_step=initial_step,step=step,epoch=epoch,events=actual,committed_history_candidate_events=events_seen,nll=nll,loss_denominator=actual_units,gradient_norm=float(norm),lr=optimizer.param_groups[0]["lr"],seconds=update_seconds,events_per_second=actual/update_seconds if update_seconds>0 else None)
             log=run/"updates.jsonl"
             if log.exists():_owned_file(log)
             fd=os.open(log,os.O_WRONLY|os.O_APPEND|os.O_CREAT|os.O_NOFOLLOW,0o600)
             with os.fdopen(fd,"a") as f:f.write(json.dumps(event,allow_nan=False)+"\n");f.flush();os.fsync(f.fileno())
             if cursor==len(order):
-                metrics=validate(model,val,micro,device)
+                metrics=validation_fn(model,val,micro,device)
                 value=metrics["bits_per_event"]
                 is_best=best_loss is None or value<best_loss
                 if is_best:best_loss=value

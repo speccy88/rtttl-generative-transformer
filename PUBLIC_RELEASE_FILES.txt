@@ -221,3 +221,12 @@ web/src/compound-abi-fixture.json
 web/src/compound-browser-v2.js
 web/src/compound-browser-v2.md
 web/src/compound-browser-v2.test.js
+configs/v1_release_job_2m.json
+configs/v1_sampler_comparison.json
+docs/V2_EXPERIMENT_ORCHESTRATION.md
+scripts/experiment_plan.py
+scripts/train_v1_release.py
+src/rtttl_gen/v1_release_training.py
+tests/test_v1_release_training.py
+web/scripts/compare-v1-samplers.mjs
+web/src/compare-v1-samplers.test.js

@@ -127,3 +127,29 @@ def test_exact_rest_decomposition_without_sounding_retrigger():
     for t in (Fraction(1,16),Fraction(1,3),Fraction(0)):
         with pytest.raises(AdapterError):exact_rest_events(t)
     with pytest.raises(AdapterError):event(60,Fraction(9))
+
+def test_midi_codec_only_roundtrip_and_uniform_octave():
+    from rtttl_gen.v2_adapters import midi_codec_tempo,uniform_octave_offset
+    assert midi_codec_tempo([428571],None)==(140,"source-midi-integer-bpm-roundtrip",428571)
+    assert midi_codec_tempo([500000],None)==(120,"source-explicit",500000)
+    assert midi_codec_tempo([],100)==(100,"declared-playback-tempo",None)
+    for bad in ([428570],[428571,500000],[0]):
+        with pytest.raises(AdapterError):midi_codec_tempo(bad,None)
+    assert uniform_octave_offset([48,50,55])==12
+    assert uniform_octave_offset([60,66,71])==0
+    with pytest.raises(AdapterError):uniform_octave_offset([0,127])
+    m=midi(bytes.fromhex("00ff5103068a1b 00903040 60803040 00903740 60803740 00ff2f00"))
+    s,meta=adapt(m,"midi")
+    assert (s.bpm,meta["source_to_rtttl_pitch_offset"],meta["source_tempo_microseconds_per_quarter"])==(140,12,428571)
+    assert [x.pitch for x in s.events]==[60,67] and all(x.duration==4 for x in s.events)
+    for msg in ("00b04000","00e00040"):
+        bad=midi(bytes.fromhex("00ff510307a120 "+msg+" 00903c40 60803c40 00ff2f00"))
+        with pytest.raises(AdapterError,match="unsupported_midi_sustain_or_bend"):adapt(bad,"midi")
+
+def test_midi_only_constant_initialized_channel_gain():
+    base="00ff510307a120 "
+    m=midi(bytes.fromhex(base+"00b00764 00b00764 00903c40 30b00764 30803c40 00ff2f00"))
+    s,meta=adapt(m,"midi")
+    assert s.events==(Event(60,4),) and meta["constant_gain_cc7_value"]==100 and meta["constant_gain_initializations"]==1 and meta["constant_gain_reassertions"]==2 and meta["absolute_gain_not_representable"]
+    for seq in ("00903c40 00b00764 60803c40", "00903c40 30b00764 30803c40", "00b00764 00903c40 30b00763 30803c40", "00b10764 00903c40 60803c40", "00b00763 00903c40 60803c40", "00b00764 00b04000 00903c40 60803c40", "00b00764 00e00040 00903c40 60803c40"):
+        with pytest.raises(AdapterError,match="unsupported_midi_sustain_or_bend"):adapt(midi(bytes.fromhex(base+seq+" 00ff2f00")),"midi")
