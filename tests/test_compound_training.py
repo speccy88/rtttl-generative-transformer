@@ -76,11 +76,20 @@ def test_fixture_only_or_cross_split_rejected_and_test_file_never_opened(tmp_pat
         rows[name]=r
         (data/(name+".jsonl")).write_text(json.dumps(r)+"\n")
         manifest.append(dict(id=name,source_id="fixture",family_id=name,split=split,normalized_id=name,status="retained"))
+    extra=[]
+    for i in range(2):
+        ident=f"train-extra-{i}"
+        r=dict(id=ident,source="fixture",family_id=ident,source_sha256="a"*64,song=song_to_dict(original_numeric(i)),
+               provenance=dict(normalized_id=ident,synthetic=False))
+        extra.append(r)
+        manifest.append(dict(id=ident,source_id="fixture",family_id=ident,split="train",normalized_id=ident,status="retained"))
+    with (data/"train.jsonl").open("a") as f:
+        for r in extra:f.write(json.dumps(r)+"\n")
     manifest.append(dict(id="heldout",source_id="fixture",family_id="heldout",split="test",normalized_id="heldout",status="retained"))
     (data/"manifest.jsonl").write_text("".join(json.dumps(r)+"\n" for r in manifest))
     for n in ("tokenizer.json","audit.jsonl"):(data/n).write_text("{}")
     stats=dict(schema="rtttl-v2-release-dataset-v1",fixture_only=False,release_dataset_eligible=True,leakage_checks_passed=True,
-        independent_real_families=3,review_sha256="a"*64,split_counts={n:dict(records=1,events=4,families=1) for n in ("train","val")})
+        independent_real_families=5,review_sha256="a"*64,split_counts={n:dict(records=k,events=k*4,families=k,real_melodies=k,synthetic_exercises=0) for n,k in (("train",3),("val",1),("test",1))})
     (data/"stats.json").write_text(json.dumps(stats))
     def seal():
         checksums={x.name:sha_file(x) for x in data.iterdir() if x.name!="checksums.json"}
@@ -89,14 +98,14 @@ def test_fixture_only_or_cross_split_rejected_and_test_file_never_opened(tmp_pat
         return sha_file(data/"checksums.json")
     # Synthetic metadata exercises pure validator; not actual released corpus.
     a,b,proof=verified_corpus(data,seal(),3)
-    assert len(a)==len(b)==1 and proof["unopened_test_sha256"]=="f"*64
+    assert len(a)==3 and len(b)==1 and proof["independent_real_training_families"]==3 and proof["unopened_test_sha256"]=="f"*64
     assert not (data/"test.jsonl").exists()
     with pytest.raises(ValueError):verified_corpus(data,seal(),100)
     stats["fixture_only"]=True;(data/"stats.json").write_text(json.dumps(stats))
     with pytest.raises(ValueError):verified_corpus(data,seal(),3)
     stats["fixture_only"]=False;(data/"stats.json").write_text(json.dumps(stats))
     manifest[-1]["family_id"]="train";(data/"manifest.jsonl").write_text("".join(json.dumps(r)+"\n" for r in manifest))
-    with pytest.raises(ValueError,match="cross-split"):verified_corpus(data,seal(),3)
+    with pytest.raises(ValueError,match="[Cc]ross-split"):verified_corpus(data,seal(),3)
 
 def test_actual_cli_plan_and_cuda_no_fallback(tmp_path):
     cmd=[sys.executable,"-B",str(ROOT/"scripts/train_compound.py"),"--config",str(ROOT/"configs/compound_job_2m.json")]

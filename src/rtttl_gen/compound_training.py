@@ -49,6 +49,9 @@ def verified_corpus(data,expected_checksums_sha256,min_real_families):
         or type(stats.get("independent_real_families")) is not int or stats["independent_real_families"]<min_real_families):
         raise ValueError("Release corpus eligibility, real family threshold or leakage proof unavailable")
     manifest=_read_jsonl(data/"manifest.jsonl")
+    from .family_gate import real_training_family_count
+    real_train_families=real_training_family_count(manifest,stats)
+    if real_train_families<min_real_families:raise ValueError("Insufficient independent real TRAINING families")
     kept={};families={}
     for r in manifest:
         if r.get("status") not in ("retained","synthetic_retained"):continue
@@ -78,7 +81,7 @@ def verified_corpus(data,expected_checksums_sha256,min_real_families):
             raise ValueError("Corpus summary mismatch")
         results[name]=songs
     return results["train"],results["val"],dict(checksums_sha256=expected_checksums_sha256,verified={k:v for k,v in checksums.items() if k!="test.jsonl"},
-        unopened_test_sha256=checksums["test.jsonl"],review_sha256=stats["review_sha256"],independent_real_families=stats["independent_real_families"])
+        unopened_test_sha256=checksums["test.jsonl"],review_sha256=stats["review_sha256"],independent_real_families=stats["independent_real_families"],independent_real_training_families=real_train_families)
 
 def bucket_order(dataset,epoch,seed,batch_size):
     """Length bucket, shuffle within bounded pools, then shuffle full batches."""

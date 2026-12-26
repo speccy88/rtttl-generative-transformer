@@ -37,7 +37,13 @@ def corpus_metadata(root,pin):
         raise ValueError("Corpus not eligible for release-model training")
     n=stats.get("independent_real_families")
     if type(n) is not int or n<3:raise ValueError("Insufficient independent family proof")
-    return dict(checksums_sha256=pin,stats_sha256=checks["stats.json"],independent_real_families=n,
+    from rtttl_gen.family_gate import real_training_family_count
+    manifest_path=root/"manifest.jsonl"
+    if manifest_path.is_symlink() or not manifest_path.is_file() or manifest_path.stat().st_size>64*1024*1024 or not isinstance(checks.get("manifest.jsonl"),str) or not SHA.fullmatch(checks["manifest.jsonl"]) or sha_file(manifest_path)!=checks["manifest.jsonl"]:
+        raise ValueError("Exact retained family manifest required")
+    with manifest_path.open(encoding="utf8") as f:
+        train_families=real_training_family_count((json.loads(line) for line in f if line.strip()),stats)
+    return dict(checksums_sha256=pin,stats_sha256=checks["stats.json"],independent_real_families=n,independent_real_training_families=train_families,
                 train_sha256=checks.get("train.jsonl"),val_sha256=checks.get("val.jsonl"),train_counts=stats.get("split_counts",{}).get("train",{}))
 
 def verify_fp32_smoke(smoke,terminal,smoke_sha):
@@ -101,13 +107,13 @@ def plan(*,source_commit,source_tree,source_root,python_path,private_root,data_r
         config_path=ROOT/"configs"/config
         c=json.loads(config_path.read_text())
         blockers=[]
-        if not corpus or corpus["independent_real_families"]<c["minimum_real_families"]:blockers.append("independent-eligible-family-threshold")
+        if not corpus or corpus.get("independent_real_training_families",0)<c["minimum_real_families"]:blockers.append("independent-eligible-family-threshold")
         if not native or native.get("fp32_verified") is not True:blockers.append("native-cuda-fp32-smoke")
         if c["training"]["precision"]=="fp16" and (not native or native.get("fp16_verified") is not True):blockers.append("separate-native-fp16-autocast-scaler-proof")
         run=str(Path(private_root)/("pilot-"+arm))
         job=dict(arm=arm,config=config,config_sha256=sha_file(config_path),parameters=params,
             precision=c["training"]["precision"],pilot_updates=200,full_schedule_preserved=True,
-            min_real_families=c["minimum_real_families"],run=run,blockers=blockers,status="blocked" if blockers else "ready-for-independent-native-review",
+            min_real_families=c["minimum_real_families"],minimum_real_training_families=c["minimum_real_families"],run=run,blockers=blockers,status="blocked" if blockers else "ready-for-independent-native-review",
             conservative_parameter_state_estimate_bytes=params*12,checkpoint_three_state_estimate_bytes=params*12*3,
             measured_memory=False,actual_launch=False)
         if not blockers:

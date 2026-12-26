@@ -240,3 +240,11 @@ tests/test_athena_job_plan.py
 scripts/verify_native_fp16.py
 src/rtttl_gen/native_fp16_smoke.py
 tests/test_native_fp16_smoke.py
+src/rtttl_gen/matched_likelihood.py
+tests/test_matched_likelihood.py
+scripts/evaluate_matched.py
+scripts/aggregate_matched.py
+docs/V2_MATCHED_LIKELIHOOD.md
+src/rtttl_gen/family_gate.py
+tests/test_family_gate.py
+src/rtttl_gen/matched_protocol.py

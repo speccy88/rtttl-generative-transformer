@@ -17,12 +17,12 @@ def test_fp32_smoke_cannot_authorize_fp16_training():
                global_swapout_delta=0,final_gpu_compute_processes=0,loss=.1,manifest_sha=m.SM75_WHEEL_MANIFEST_SHA,peak_allocated_bytes=1024,peak_reserved_bytes=2048)
     terminal=dict(status="verified-owned-smoke-terminal",scope_absent=True,cgroup_absent=True,global_swapout_delta=0,provisional_sha256="b"*64,exit_status=0,invocation_id="a"*32,unit="rtttl-v2-bootstrap-smoke-fixture.service")
     n=m.verify_fp32_smoke(smoke,terminal,"b"*64);assert n["fp32_verified"] and not n["fp16_verified"]
-    r=plan(dict(independent_real_families=200,checksums_sha256="c"*64),n)
+    r=plan(dict(independent_real_families=200,independent_real_training_families=120,checksums_sha256="c"*64),n)
     assert all(j["blockers"]==["separate-native-fp16-autocast-scaler-proof"] for j in r["jobs"])
     for bad in (dict(terminal,scope_absent=False),dict(terminal,global_swapout_delta=1),dict(terminal,provisional_sha256="c"*64),dict(terminal,exit_status=1),dict(terminal,invocation_id="invalid")):
         with pytest.raises(ValueError):m.verify_fp32_smoke(smoke,bad,"b"*64)
 def test_numeric_plan_fixture_prereq_allows_only_proposed_argv_not_launch():
-    r=plan(dict(independent_real_families=200,checksums_sha256="c"*64),dict(fp32_verified=True,fp16_verified=True))
+    r=plan(dict(independent_real_families=200,independent_real_training_families=120,checksums_sha256="c"*64),dict(fp32_verified=True,fp16_verified=True))
     assert all(j["status"]=="ready-for-independent-native-review" for j in r["jobs"])
     assert all(j["proposed_argv"][-2:]==["--stop-after-steps","200"] and not j["actual_launch"] for j in r["jobs"])
     assert not r["launch_authorized"]
@@ -42,3 +42,7 @@ def test_fp16_receipt_requires_actual_device_dtype_optimizer_and_independent_ter
         with pytest.raises(ValueError):m.verify_fp16_smoke(native,bad,t,"3"*64,"a"*40,"b"*40)
     for bad in (dict(t,cgroup_absent=False),dict(t,exit_status=1),dict(t,prior_fp32_smoke_sha256="b"*64)):
         with pytest.raises(ValueError):m.verify_fp16_smoke(native,s,bad,"3"*64,"a"*40,"b"*40)
+
+def test_total_families_not_training_families():
+    r=plan(dict(independent_real_families=200,independent_real_training_families=99,checksums_sha256="c"*64),dict(fp32_verified=True,fp16_verified=True))
+    assert all(j["status"]=="blocked" and j["blockers"]==["independent-eligible-family-threshold"] for j in r["jobs"])
