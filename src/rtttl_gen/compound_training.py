@@ -32,6 +32,13 @@ def _read_jsonl(path):
         return [json.loads(line) for line in f if line.strip()]
 def verified_corpus(data,expected_checksums_sha256,min_real_families):
     """Accept exact reviewed V2 corpus, never open final test songs."""
+    return _verified_corpus(data,expected_checksums_sha256,min_real_families,resource_only=False)
+
+def verified_resource_pilot_corpus(data,expected_checksums_sha256):
+    """Nonqualifying real-only pilot; standard release eligibility unchanged."""
+    return _verified_corpus(data,expected_checksums_sha256,60,resource_only=True)
+
+def _verified_corpus(data,expected_checksums_sha256,min_real_families,*,resource_only):
     data=Path(data)
     if type(min_real_families) is not int or min_real_families<3:raise ValueError("Explicit minimum real family threshold required")
     if not isinstance(expected_checksums_sha256,str) or not SHA.fullmatch(expected_checksums_sha256):
@@ -44,11 +51,12 @@ def verified_corpus(data,expected_checksums_sha256,min_real_families):
     for name in expected-{"test.jsonl"}:
         if sha_file(data/name)!=checksums[name]:raise ValueError("Corpus member drift: "+name)
     stats=_read_json(data/"stats.json")
-    if (stats.get("schema")!="rtttl-v2-release-dataset-v1" or stats.get("fixture_only") is not False
-        or stats.get("release_dataset_eligible") is not True or stats.get("leakage_checks_passed") is not True
+    if (stats.get("schema")!="rtttl-v2-release-dataset-v1" or stats.get("fixture_only") is not resource_only
+        or stats.get("release_dataset_eligible") is not (not resource_only) or stats.get("leakage_checks_passed") is not True
         or type(stats.get("independent_real_families")) is not int or stats["independent_real_families"]<min_real_families):
         raise ValueError("Release corpus eligibility, real family threshold or leakage proof unavailable")
     manifest=_read_jsonl(data/"manifest.jsonl")
+    if resource_only and any(r.get("status")=="synthetic_retained" for r in manifest):raise ValueError("Resource pilot accepts actual real families only")
     from .family_gate import real_training_family_count
     real_train_families=real_training_family_count(manifest,stats)
     if real_train_families<min_real_families:raise ValueError("Insufficient independent real TRAINING families")
@@ -81,7 +89,7 @@ def verified_corpus(data,expected_checksums_sha256,min_real_families):
             raise ValueError("Corpus summary mismatch")
         results[name]=songs
     return results["train"],results["val"],dict(checksums_sha256=expected_checksums_sha256,verified={k:v for k,v in checksums.items() if k!="test.jsonl"},
-        unopened_test_sha256=checksums["test.jsonl"],review_sha256=stats["review_sha256"],independent_real_families=stats["independent_real_families"],independent_real_training_families=real_train_families)
+        unopened_test_sha256=checksums["test.jsonl"],review_sha256=stats["review_sha256"],independent_real_families=stats["independent_real_families"],independent_real_training_families=real_train_families,**({"resource_only":True,"release_dataset_eligible":False} if resource_only else {}))
 
 def bucket_order(dataset,epoch,seed,batch_size):
     """Length bucket, shuffle within bounded pools, then shuffle full batches."""
@@ -208,12 +216,15 @@ def validate(model,dataset,batch_size,device):
     tot["bits_per_event"]=tot["nll"]/math.log(2)/tot["events"]
     return tot
 
-def train_core(*,model,train,val,config,run,identity,device,stop_after_steps=None,resume=False,stop_requested=lambda:False,loss_fn=compound_loss,collate_fn=collate_compound,validation_fn=validate,group_counts_fn=None):
+def train_core(*,model,train,val,config,run,identity,device,stop_after_steps=None,resume=False,stop_requested=lambda:False,loss_fn=compound_loss,collate_fn=collate_compound,validation_fn=validate,group_counts_fn=None,resource_only=False):
     """Caller owns device admission and external guard. CPU used only in tests."""
     t=config["training"];seed=config["seed"];micro=t["microbatch"];acc=t["accumulation"]
     batches=math.ceil(len(train)/micro);updates_per_epoch=math.ceil(batches/acc)
     # bucket pools each contain a multiple of microbatch except final pool.
-    planned=updates_per_epoch*t["epochs"]
+    standard_planned=updates_per_epoch*t["epochs"]
+    if resource_only and (resume or stop_after_steps!=200 or val is not None):raise ValueError("Resource-only mode is fresh exactly 200 update limit, no validation or checkpoint reuse")
+    planned=max(200,standard_planned) if resource_only else standard_planned
+    epochs=max(t["epochs"],math.ceil(planned/updates_per_epoch)) if resource_only else t["epochs"]
     warmup=max(0,min(planned-1,int(planned*t["warmup_fraction"])))
     def lr_factor(step):
         if warmup and step<warmup:return (step+1)/warmup
@@ -244,13 +255,16 @@ def train_core(*,model,train,val,config,run,identity,device,stop_after_steps=Non
             scheduler=scheduler.state_dict(),scaler=scaler.state_dict(),python_rng=random.getstate(),cpu_rng=torch.get_rng_state(),
             cuda_rng=torch.cuda.get_rng_state_all() if device.type=="cuda" else [])
         return save_state(run,state,identity,best)
-    if not resume:checkpoint()
-    while epoch<t["epochs"] and stale<t["patience"]:
+    if not resume and not resource_only:checkpoint()
+    def resource_result():
+        return dict(status="resource-pilot-complete" if step==200 else "resource-pilot-partial",step=step,planned=planned,standard_planned=standard_planned,events_seen=events_seen,parameters=model.parameter_count(),seconds=time.monotonic()-started,observed_work_events_this_invocation=observed_work_events,resource_only=True,quality_evaluated=False,release_eligible=False,weights_retained=False,checkpoint_retained=False)
+    while epoch<epochs and stale<t["patience"]:
         order=bucket_order(train,epoch,seed,micro)
         if len(order)!=batches:raise ValueError("Unexpected bucket batch count")
         train.set_epoch(epoch)
         while cursor<len(order):
             if stop_requested():
+                if resource_only:return resource_result()
                 current=_read_json(run/"state-index.json")["latest"]["step"]
                 if current<step:checkpoint()
                 return dict(status="cooperative-stop",step=step,planned=planned,events_seen=events_seen,parameters=model.parameter_count(),seconds=time.monotonic()-started,observed_work_events_this_invocation=observed_work_events)
@@ -284,6 +298,11 @@ def train_core(*,model,train,val,config,run,identity,device,stop_after_steps=Non
             if log.exists():_owned_file(log)
             fd=os.open(log,os.O_WRONLY|os.O_APPEND|os.O_CREAT|os.O_NOFOLLOW,0o600)
             with os.fdopen(fd,"a") as f:f.write(json.dumps(event,allow_nan=False)+"\n");f.flush();os.fsync(f.fileno())
+            if resource_only:
+                if stop_requested() or step>=200:return resource_result()
+                if cursor==len(order):
+                    epoch+=1;cursor=0;break
+                continue
             if cursor==len(order):
                 metrics=validation_fn(model,val,micro,device)
                 value=metrics["bits_per_event"]
@@ -301,4 +320,5 @@ def train_core(*,model,train,val,config,run,identity,device,stop_after_steps=Non
             if stop_requested() or stop_after_steps is not None and invocation_steps>=stop_after_steps:
                 return dict(status="cooperative-stop" if stop_requested() else "pilot-stopped",step=step,planned=planned,events_seen=events_seen,parameters=model.parameter_count(),seconds=time.monotonic()-started,observed_work_events_this_invocation=observed_work_events)
         if stop_requested() or stop_after_steps is not None and invocation_steps>=stop_after_steps:break
+    if resource_only:return resource_result()
     return dict(status="complete" if epoch==t["epochs"] or stale>=t["patience"] else "cooperative-stop" if stop_requested() else "pilot-stopped",step=step,planned=planned,events_seen=events_seen,parameters=model.parameter_count(),seconds=time.monotonic()-started,observed_work_events_this_invocation=observed_work_events,best_validation_bits_per_event=best_loss)
