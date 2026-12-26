@@ -52,3 +52,28 @@ Keep V1 production unchanged. D is a promising research candidate: lower matched
 - Complete preregistered release criteria and independent deployment review. No test result waives these requirements.
 
 This report records only aggregate independently certified measurements. No musical sequence, generated output, per-family score, model binary or private operational identifier is included. No production change or release is implied.
+
+## Development-only sample-size planning addendum
+
+A subsequent independently verified native FP32 SM75 evaluation used **only** the existing locked development validation cohort: 19 families, 1,850 original events, 19 true endings, and 24 windows. Fixed original A and D best232 were scored sequentially with the unchanged common scorer, one family at a time. No retired test family was reopened and no candidate was tuned or selected using the retired test.
+
+The event-weighted paired ratio-influence family SD was **0.8186633202 bits per original event**. The 5,000 paired-family bootstrap resamples (fixed seed 20261226) gave p10–p90 SD sensitivity **[0.5515246658, 0.9635177233]**, above the reviewed numerical-resolution floor of 0.0002 bits/event. Raw and legal aggregate reconciliation with the prior independent validation run succeeded: maximum absolute error for A was 0.000000104119 raw and 0.0000000699086 legal bits/event; D's maximum was 0.00000000390447 bits/event. These small reconciliation errors validate the reduction-order agreement at this scope, not the architecture's superiority.
+
+The prospective family counts below use a two-sided alpha=.05 normal approximation, for hypothetical practically meaningful raw-loss improvements and nominal power. They assume a new similarly distributed independent family cohort. The p10–p90 column is variance sensitivity obtained by translating resampled development SDs, not a confidence interval for the required sample size, a verified power guarantee, or a chosen target.
+
+| Hypothetical improvement (bits/event) | Nominal power | Plug-in independent families | p10–p90 sensitivity |
+|---:|---:|---:|---:|
+| 0.05 | 80% | 2,105 | 955–2,915 |
+| 0.05 | 90% | 2,817 | 1,279–3,902 |
+| 0.10 | 80% | 527 | 239–729 |
+| 0.10 | 90% | 705 | 320–976 |
+| 0.20 | 80% | 132 | 60–183 |
+| 0.20 | 90% | 177 | 80–244 |
+
+No improvement margin, power, or sample-size target was selected. The relatively large estimated family dispersion and uncertainty indicate that small improvements would need much larger independent family cohorts than are currently available. The 19 development families are few, the 23 retired test families are ineligible for another confirmation, source/genre composition can shift, and V1's historical training membership remains unknown. This conditional calculation concerns fixed A/D weights, not repeat-training seed variability and not independent V1 holdout evidence. Select a practically consequential improvement and collection budget before opening a new cohort; report seed variability separately and use a fresh, preregistered family-disjoint confirmation only once. If the required cohort cannot reasonably be secured, report the uncertainty instead of treating a smaller cohort as adequately powered.
+
+Scorer time was 0.351375455 s for A and 0.153951091 s for D, with measured peak GPU allocated/reserved memory 48,077,824 / 67,108,864 bytes; independently verified clean exit and no additional swap. These are single native teacher-forced scoring observations, not generation, browser or user-facing performance measurements.
+
+**Practical blocker: eligible corpus scale.** The latest bounded manual-intake screening yielded 0/20 Danish, 3/20 German, and 1/20 Delmet provisional candidates. These are screening leads, not certified admissions, independent families, or proposed expansion of the training or test set. The original 143-family verified corpus and all held-out split evidence remain unchanged by this screening. Priority is provenance-verified, independently grouped new material from clearly identified public-domain original editions at least 95 years old or authorized original material, with independent review and no protected-work retrieval or reconstruction. Do not inflate counts with repeated variants, uncertain transcriptions, or synthetic examples. The retired test result must not determine tuning, selection, margin, or target size.
+
+Original V1 remains production. D remains a research candidate; generated-music quality and novelty, release controls, runtime/browser/export parity, editor/transcription and other independent release criteria remain unverified. The public source candidate contains disabled planning/scoring code and synthetic tests only, not private execution seals, actual per-family rows, model weights, or corpus contents.
