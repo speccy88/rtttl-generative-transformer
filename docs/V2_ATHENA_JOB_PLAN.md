@@ -7,9 +7,14 @@ smoke receipt metadata. It never invokes the trainer or an SSH/systemd
 service. The native sole operator is responsible for actual device
 health/ownership guards, exact approved interpreter, external process
 scope, watchdog, swap/temperature/disk and cleanup proof. Fresh observations
-are required before each physical action. The proposed checkpoint memory
-bytes are parameter-state estimates only, not measured reserved VRAM or
-peak host allocation.
+are required before each physical action. The checkpoint tensor-state estimate is 12 bytes per parameter (FP32
+weights and two FP32 AdamW moments); the bare live training tensor estimate
+is 16 bytes per parameter including FP32 gradients. Checkpoint three-state
+estimate is three times the checkpoint tensor-state estimate. Serialization,
+activation tensors, workspaces, optimizer temporaries, allocator overhead,
+actual peak VRAM and host usage are not established by these arithmetic
+estimates. They never authorize admission. Only separately observed physical
+memory and the reviewed native guard can establish headroom.
 
     python scripts/prepare_athena_jobs.py --plan --source-root EXACT_NATIVE_SOURCE_DIR --python EXACT_NATIVE_VENV_PYTHON --private-root EXACT_NEW_PRIVATE_RUN_PARENT --data-root APPROVED_PRIVATE_CORPUS
 

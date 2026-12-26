@@ -46,3 +46,15 @@ def test_fp16_receipt_requires_actual_device_dtype_optimizer_and_independent_ter
 def test_total_families_not_training_families():
     r=plan(dict(independent_real_families=200,independent_real_training_families=99,checksums_sha256="c"*64),dict(fp32_verified=True,fp16_verified=True))
     assert all(j["status"]=="blocked" and j["blockers"]==["independent-eligible-family-threshold"] for j in r["jobs"])
+
+def test_tensor_state_estimates_do_not_claim_measured_peak_or_admission():
+    r=plan()
+    for j in r["jobs"]:
+        p=j["parameters"]
+        assert j["checkpoint_tensor_state_estimate_bytes"]==12*p
+        assert j["checkpoint_three_state_estimate_bytes"]==36*p
+        assert j["bare_live_training_tensor_state_estimate_bytes"]==16*p
+        assert j["activations_workspace_allocator_peak_bytes"] is None
+        assert j["actual_peak_vram_bytes"] is None and j["actual_peak_host_bytes"] is None
+        assert j["estimates_authorize_admission"] is False and j["measured_memory"] is False
+        assert "conservative_parameter_state_estimate_bytes" not in j

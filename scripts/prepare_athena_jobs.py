@@ -114,8 +114,10 @@ def plan(*,source_commit,source_tree,source_root,python_path,private_root,data_r
         job=dict(arm=arm,config=config,config_sha256=sha_file(config_path),parameters=params,
             precision=c["training"]["precision"],pilot_updates=200,full_schedule_preserved=True,
             min_real_families=c["minimum_real_families"],minimum_real_training_families=c["minimum_real_families"],run=run,blockers=blockers,status="blocked" if blockers else "ready-for-independent-native-review",
-            conservative_parameter_state_estimate_bytes=params*12,checkpoint_three_state_estimate_bytes=params*12*3,
-            measured_memory=False,actual_launch=False)
+            checkpoint_tensor_state_estimate_bytes=params*12,checkpoint_three_state_estimate_bytes=params*12*3,
+            bare_live_training_tensor_state_estimate_bytes=params*16,
+            activations_workspace_allocator_peak_bytes=None,actual_peak_vram_bytes=None,actual_peak_host_bytes=None,
+            estimates_authorize_admission=False,measured_memory=False,actual_launch=False)
         if not blockers:
             job["proposed_argv"]=[python_path,str(Path(source_root)/"scripts"/script),"--config",str(Path(source_root)/"configs"/config),"--execute",
                 "--data",data_root,"--checksums-sha256",corpus["checksums_sha256"],"--run",run,"--stop-after-steps","200"]
