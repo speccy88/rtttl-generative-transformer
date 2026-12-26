@@ -10,6 +10,7 @@ import subprocess
 import sys
 ROOT=Path(__file__).resolve().parents[1];sys.path.insert(0,str(ROOT/"src"))
 from rtttl_gen.evaluation_protocol import clean_source_commit,sha_file,SHA
+from rtttl_gen.editor_smoke_receipt import verified_gpu_memory_identity
 
 JOBS=(("C","train_v1_release.py","v1_release_job_2m.json",2009472),
       ("D","train_compound.py","compound_job_2m.json",1970943),
@@ -67,20 +68,6 @@ def verify_fp32_smoke(smoke,terminal,smoke_sha):
         or not isinstance(terminal.get("unit"),str) or not re.fullmatch(r"rtttl-v2-bootstrap-smoke-[a-z0-9-]+\.service",terminal["unit"])):
         raise ValueError("Independent native smoke cleanup receipt missing")
     return dict(torch=SM75_TORCH,cuda="12.6",compute_capability=[7,5],fp32_verified=True,fp16_verified=False,smoke_sha256=smoke_sha)
-
-def verified_gpu_memory_identity(smoke):
-    identity=smoke.get("gpu_memory_identity")
-    free=smoke.get("free_gpu_bytes_before")
-    if not isinstance(identity,dict) or set(identity)!={"cuda_total_bytes","device_properties_total_memory_bytes","nvml_total_mib","nvml_used_mib","nvml_free_mib","uuid_match"}:
-        return False
-    total=identity["cuda_total_bytes"]
-    props=identity["device_properties_total_memory_bytes"]
-    return (type(free) is int and type(total) is int and type(props) is int
-            and 6*1024**3<=free<=total==props<=8*1024**3
-            and all(type(identity[k]) is int for k in ("nvml_total_mib","nvml_used_mib","nvml_free_mib"))
-            and identity["nvml_total_mib"]==8192 and 0<=identity["nvml_used_mib"]<=1024
-            and 6144<=identity["nvml_free_mib"]<=8192
-            and (identity["uuid_match"] is True or identity["uuid_match"] is None))
 
 def verify_fp16_smoke(native,smoke,terminal,smoke_sha,source_commit,source_tree):
     """Separate native FP16 receipt and operator terminal; no execution."""

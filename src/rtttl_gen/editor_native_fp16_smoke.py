@@ -9,8 +9,9 @@ import copy
 import math
 import torch
 from .compound_editor import BidirectionalEditor,editor_loss
+from .native_fp16_smoke import cuda_memory_identity
 
-SCHEMA="rtttl-editor-native-fp16-smoke-v1"
+SCHEMA="rtttl-editor-native-fp16-smoke-v2"
 TORCH="2.13.0+cu126"
 CUDA="12.6"
 LOSS_ATOL=.015
@@ -55,8 +56,7 @@ def run_editor_native_fp16(*,source_commit,source_tree):
     torch.use_deterministic_algorithms(True)
     torch.cuda.manual_seed_all(20261226)
     gpu=torch.device("cuda:0")
-    free,total=torch.cuda.mem_get_info()
-    if total<8*1024**3-256*1024**2 or free<MIN_FREE:raise RuntimeError("Insufficient actual CUDA free-memory proof")
+    memory_identity,free=cuda_memory_identity(gpu)
     torch.cuda.reset_peak_memory_stats(gpu)
     model,batch=fixture();reference_loss,reference_grads=cpu_reference(model,batch)
     model=model.to(gpu).train();batch={k:v.to(gpu) for k,v in batch.items()}
@@ -123,7 +123,7 @@ def run_editor_native_fp16(*,source_commit,source_tree):
             cpu_reference_loss=reference_loss,cuda_fp16_loss=measured_loss,max_absolute_gradient_error=max_grad_error,
             loss_tolerance=dict(atol=LOSS_ATOL,rtol=LOSS_RTOL),gradient_tolerance=dict(atol=GRAD_ATOL,rtol=GRAD_RTOL),
             observed_sdpa_aten_operators=operators,actual_cuda_kernel_timing=False,observed_fp16_modules=sorted(dtype_seen),
-            peak_allocated_bytes=alloc,peak_reserved_bytes=reserved,free_gpu_bytes_before=free,
+            peak_allocated_bytes=alloc,peak_reserved_bytes=reserved,free_gpu_bytes_before=free,gpu_memory_identity=memory_identity,
             guard_terminal_verified=False,training_corpus_used=False,trained_model_output=False)
     finally:
         for h in hooks:h.remove()
