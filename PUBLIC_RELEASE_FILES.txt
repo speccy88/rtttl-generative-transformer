@@ -252,3 +252,10 @@ configs/editor_job_5m.json
 scripts/train_editor.py
 src/rtttl_gen/editor_training.py
 tests/test_editor_training.py
+scripts/verify_editor_native_fp16.py
+src/rtttl_gen/editor_native_fp16_smoke.py
+src/rtttl_gen/editor_smoke_receipt.py
+tests/test_editor_native_fp16_smoke.py
+scripts/prepare_final_qualification.py
+tests/test_final_qualification_plan.py
+docs/V2_FINAL_QUALIFICATION.md

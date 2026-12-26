@@ -67,3 +67,18 @@ selection, no generated note/event sequences written, no playback, no
 acoustic or general music-quality claim. Separate aligned real/synthetic
 audio transcription evidence and protected-melody safeguards are mandatory
 for any future user-facing release.
+
+### H-specific native numeric smoke
+
+`python scripts/verify_editor_native_fp16.py --plan` is metadata-only.
+Actual separately authorized `--execute` uses a tiny bidirectional editor
+with unequal padded numeric windows, three selected target values, no
+external music or model artifact. It verifies native FP16 feedforward/head
+outputs, actual selected SDPA ATen operation, finite FP32 loss, CPU numerical
+reference and full gradient roster/tolerance, native scaler/optimizer update
+and FP32 moments, and conservative tiny allocation/reservation caps. No
+physical proof in source-only tests, no full-size memory claim. The separate
+metadata validator requires both prior FP32 and causal FP16 proofs, H-specific
+provisional source identity, and independent actual guard terminal (exact
+receipt digest, prior smoke digests, wheel manifest and cleanup); it never
+authorizes launch. Actual external guard remains necessary.
