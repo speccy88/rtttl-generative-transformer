@@ -4,6 +4,7 @@ import { readFile } from 'node:fs/promises';
 import { createHash } from 'node:crypto';
 import { SAMPLE_RATE, WINDOW_SAMPLES, WINDOW_FRAMES, PITCH_BINS, MODEL_BYTES, MODEL_SHA256,
   validateTranscriptionOptions, runBasicPitchInference, modelFrameTime, extractNoteEvents, buildMelodyGrid, selectLead, renderTranscription } from './transcription-core.js';
+import { normalizeEventEvidence } from './event-evidence.js';
 import { parseRtttl } from './rtttl.js';
 
 function fakeEvidence(events, duration) {
@@ -75,6 +76,10 @@ test('onset-backed short passing notes survive cleanup and RTTTL encoding', () =
   const song = parseRtttl(result.candidates[0].rtttl);
   assert.deepEqual(song.events.map(event => event.pitch), [60, 62, 60]);
   assert.equal(song.events[1].duration, 16); assert.equal(song.durationSeconds, 1.5);
+  const detected = normalizeEventEvidence({version:1,events:result.candidates[0].notes},song);
+  assert.equal(detected.events.length,song.events.length);
+  assert.ok(detected.events.every(row=>row && row.confidence>=0 && row.onsetSupport>=0));
+  assert.ok(detected.events[1].alternatives.some(row=>row.midi===62 && row.onsetSupport>0));
 });
 
 test('source silence veto preserves leading, internal and trailing rests even under model sustain', () => {

@@ -1,0 +1,169 @@
+{
+  "schema": "rtttl-compound-graph-v2.0",
+  "precision": "float32",
+  "opset": 17,
+  "context_events": 8,
+  "d_model": 16,
+  "tokenizer": {
+    "version": 2,
+    "schema": "rtttl-compound-event-v2.0",
+    "pitch_range": [
+      60,
+      107
+    ],
+    "pitch_rest": 48,
+    "pitch_bos": 49,
+    "pitch_pad": 50,
+    "interval_range": [
+      -47,
+      47
+    ],
+    "interval_unknown": 95,
+    "interval_rest": 96,
+    "interval_bos": 97,
+    "interval_pad": 98,
+    "durations": [
+      1,
+      2,
+      4,
+      8,
+      16,
+      32
+    ],
+    "duration_bos": 12,
+    "duration_pad": 13,
+    "position_bins": 32,
+    "position_unknown": 32,
+    "position_bos": 33,
+    "position_pad": 34,
+    "bpm_range": [
+      25,
+      900
+    ],
+    "tempo_transform": "log2(bpm/120)",
+    "condition_sizes": [
+      13,
+      3,
+      17,
+      7
+    ],
+    "mode_codes": [
+      "major",
+      "natural-minor",
+      "unknown"
+    ],
+    "meter_denominators": [
+      0,
+      1,
+      2,
+      4,
+      8,
+      16,
+      32
+    ]
+  },
+  "core": {
+    "file": "causal-state.onnx",
+    "inputs": [
+      {
+        "name": "events",
+        "dtype": "int64",
+        "shape": [
+          "batch",
+          "events",
+          4
+        ]
+      },
+      {
+        "name": "tempo",
+        "dtype": "float32",
+        "shape": [
+          "batch",
+          1
+        ]
+      },
+      {
+        "name": "conditions",
+        "dtype": "int64",
+        "shape": [
+          "batch",
+          4
+        ]
+      }
+    ],
+    "outputs": [
+      {
+        "name": "stop_logits",
+        "dtype": "float32",
+        "shape": [
+          "batch",
+          "events",
+          2
+        ]
+      },
+      {
+        "name": "pitch_logits",
+        "dtype": "float32",
+        "shape": [
+          "batch",
+          "events",
+          49
+        ]
+      },
+      {
+        "name": "states",
+        "dtype": "float32",
+        "shape": [
+          "batch",
+          "events",
+          16
+        ]
+      }
+    ]
+  },
+  "duration": {
+    "file": "conditional-duration.onnx",
+    "inputs": [
+      {
+        "name": "states",
+        "dtype": "float32",
+        "shape": [
+          "batch",
+          "events",
+          16
+        ]
+      },
+      {
+        "name": "selected_pitch",
+        "dtype": "int64",
+        "shape": [
+          "batch",
+          "events"
+        ]
+      }
+    ],
+    "outputs": [
+      {
+        "name": "duration_logits",
+        "dtype": "float32",
+        "shape": [
+          "batch",
+          "events",
+          12
+        ]
+      }
+    ]
+  },
+  "constraints": {
+    "batch_min": 1,
+    "event_min": 1,
+    "event_max": 8,
+    "selected_pitch_min": 0,
+    "selected_pitch_max": 48
+  },
+  "parity_tolerance": {
+    "atol": 0.00002,
+    "rtol": 0.0002
+  },
+  "cache_layout": "none; complete reference causal window, no claimed incremental KV cache"
+}

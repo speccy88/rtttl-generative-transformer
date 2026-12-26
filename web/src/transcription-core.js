@@ -366,9 +366,15 @@ export function renderTranscription(evidence, samples, inputOptions = {}, name =
       const gridEnd = Math.min(slots.length, Math.ceil(cursor / stepSeconds));
       const strengths = new Map();
       for (let step = gridStart; step < gridEnd; step++) for (const [midi, strength] of slots[step]) strengths.set(midi, Math.max(strengths.get(midi) ?? 0, strength));
-      const alternatives = [...strengths].sort((a, b) => b[1] - a[1]).slice(0, 4).map(([midi, confidence]) => ({ midi, confidence }));
-      const matching = alternatives.filter(item => event.pitch !== null && item.midi % 12 === event.pitch % 12);
-      return { midi: event.pitch, start, duration: event.seconds, confidence: matching[0]?.confidence ?? 0, alternatives };
+      // Keep detected source MIDI octaves (the RTTTL lead may be octave-folded).
+      const onsetFor = midi => Math.max(0, ...attacks.slice(Math.max(0, gridStart - 1), Math.min(attacks.length, gridStart + 2)).map(slot => slot.get(midi) ?? 0));
+      const ranked = [...strengths].sort((a, b) => b[1] - a[1] || a[0] - b[0]);
+      const alternatives = ranked.slice(0, 4).map(([midi, confidence]) => ({ midi, confidence, onsetSupport: onsetFor(midi) }));
+      const matching = ranked.filter(([midi]) => event.pitch !== null && midi % 12 === event.pitch % 12);
+      return { midi: event.pitch, start, duration: event.seconds,
+        confidence: event.pitch === null ? null : matching[0]?.[1] ?? 0,
+        onsetSupport: event.pitch === null ? null : matching.length ? Math.max(...matching.map(([midi]) => onsetFor(midi))) : 0,
+        alternatives };
     });
     candidates.push({ name: profile.name, rtttl: encoded, score: candidateEvidence(song, evidence), notes,
       settings: { ...options, minimum_note_ms: 100, repeated_note_min_steps: 2, octave_smoothing: profile.compact },

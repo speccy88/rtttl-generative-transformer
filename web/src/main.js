@@ -1,10 +1,13 @@
 import './styles.css';
 import { parseRtttl } from './rtttl.js';
-import { createPlayer, renderWav, renderMp3 } from './audio.js';
+import { createPlayer, createPitchAuditioner, renderWav, renderMp3 } from './audio.js';
 import { primeBrowserCache, connectWorkerCache } from './model-cache.js';
 import { isWebKitEngine, WEBKIT_CPU_REASON } from './browser-policy.js';
 import { inspectAudio, transcribeInBrowser } from './audio-transcriber.js';
 import { appendStudioSongs, changeScoreTempo, editScoreSelection, transposeScore, validScoreSelection } from './studio-score.js';
+import { normalizeEventEvidence, preserveEventEvidence, describeEventEvidence, boundedLibraryJson, auditionPitch } from './event-evidence.js';
+import { requireModelVersion, validateModelManifest } from './model-versions.js';
+import { sourceKey, sourceProfile, editedKey, declareSourceKey } from './key-context.js';
 import { validateOptions } from './sampler.js';
 
 const browserCacheReady = primeBrowserCache().catch(() => {});
@@ -25,7 +28,7 @@ const TEMPO_DESCRIPTIONS = { mixed: 'A different pace for every melody', 'pop-ho
 const DEMO = {
   id: 'studio-demo', title: 'Hello, daydream.', name: 'Daydream',
   rtttl: 'Daydream:d=8,o=5,b=108:c,e,g,e,4a,g,4e,p,d,e,g,4c6,b,4g,4c6',
-  settings: { tonic: 'C', mode: 'major' }, source: 'demo',
+  keyContext: { tonic: 'C', mode: 'major', source: 'declared' }, source: 'demo',
 };
 const state = {
   profile: 'mixed', songs: [], currentSong: DEMO, parsedSong: parseRtttl(DEMO.rtttl),
@@ -51,17 +54,21 @@ function saveLibrary() {
   const songs = state.songs.slice(-MAX_SAVED_SONGS).map(song => ({
     id: song.id, rtttl: song.rtttl, title: song.title, name: song.name,
     source: song.source, settings: song.settings || song.generation_settings,
+    keyContext: song.keyContext, sourceProfile: song.sourceProfile, eventEvidence: song.eventEvidence,
     naming: song.naming, namingPending: Boolean(song.namingPending), seed: song.seed,
     parentId: song.parentId, prefixEventCount: song.prefixEventCount,
     selectedRange: song.selectedRange, selection: song.selection, editMode: song.editMode,
     changedEventCount: song.changedEventCount, originalChosen: song.originalChosen,
     editStrength: song.editStrength, repairMethod: song.repairMethod, scoreDetails: song.scoreDetails,
     inferenceCalls: song.inferenceCalls, maxChangedEvents: song.maxChangedEvents, maxPitchDistance: song.maxPitchDistance,
+    samplingDiagnostics: song.samplingDiagnostics, interventions: song.interventions,
+    modelVersion:song.modelVersion, modelReleaseSha256:song.modelReleaseSha256,
   }));
   try {
-    localStorage.setItem(LIBRARY_STORAGE_KEY, JSON.stringify({ version: 1, songs,
+    const serialized = boundedLibraryJson({ version: 1, songs,
       selectedId: state.currentSong.id, interrupted: state.busy || state.leavingDuringGeneration,
-      usedTitles: state.usedTitles, usedNames: state.usedNames }));
+      usedTitles: state.usedTitles, usedNames: state.usedNames });
+    if (serialized !== null) localStorage.setItem(LIBRARY_STORAGE_KEY, serialized);
   } catch { /* Storage can be unavailable; keep the playable in-memory library. */ }
 }
 
@@ -79,9 +86,9 @@ function restoreLibrary() {
       try {
         if (!song || typeof song.id !== 'string' || !song.id || song.id.length > 128
             || ids.has(song.id) || typeof song.rtttl !== 'string' || song.rtttl.length > 65536) return [];
-        parseRtttl(song.rtttl);
+        const parsed = parseRtttl(song.rtttl);
         ids.add(song.id);
-        return [{ ...song, namingPending: false }];
+        return [{ ...song, eventEvidence: normalizeEventEvidence(song.eventEvidence, parsed), namingPending: false }];
       } catch { return []; }
     });
     if (!restored.length) return false;
@@ -113,9 +120,12 @@ function songDescription(song, includeDuration = false) {
   const parsed = song === state.currentSong ? state.parsedSong : parseRtttl(song.rtttl);
   const settings = song.settings || song.generation_settings || {};
   const source = ({ demo: 'Studio demo', import: 'Your RTTTL', converted: 'Audio conversion', edited: 'Edited copy', continuation: 'AI continuation', variation: 'AI variation', repair: 'Repair suggestion' })[song.source] || PROFILE_LABELS[settings.profile || 'none'] || 'Melody';
-  const key = settings.tonic && settings.mode ? `${settings.tonic} ${settings.mode === 'natural-minor' ? 'minor' : settings.mode}` : null;
+  const context = sourceKey(song);
+  const key = context ? `${context.tonic} ${context.mode === 'natural-minor' ? 'minor' : context.mode} (${context.source === 'estimated' ? 'estimated' : context.source === 'declared' ? 'declared' : 'guide'})` : null;
+  const ending = song.samplingDiagnostics?.endingReason;
+  const endingLabel = ({'sampled-eos':'model ending','length-limit':'length limit','duration-limit':'duration limit','requested-length':'fixed length','intentional-loop':'beat-aligned loop candidate'})[ending];
   const original = song.source === 'converted' && settings.conversion?.filename ? settings.conversion.filename : null;
-  return [source, `${parsed.bpm} BPM`, key, original, includeDuration ? formatTime(parsed.durationSeconds) : null].filter(Boolean).join(' · ');
+  return [source, `${parsed.bpm} BPM`, key, endingLabel, original, includeDuration ? formatTime(parsed.durationSeconds) : null].filter(Boolean).join(' · ');
 }
 
 const player = createPlayer({
@@ -145,7 +155,9 @@ function setPlaybackUi(playing) {
   }
 }
 
+const pitchAuditioner = createPitchAuditioner();
 function stopPlayback() {
+  pitchAuditioner.stop();
   player.stop();
   setPlaybackUi(false);
   $('#elapsed-time').textContent = '0:00';
@@ -153,6 +165,7 @@ function stopPlayback() {
 }
 
 async function togglePlayback() {
+  pitchAuditioner.stop();
   if (player.isPlaying) { stopPlayback(); return; }
   try {
     $('#source-audio').pause(); state.excerptPlaying = false;
@@ -167,6 +180,7 @@ function drawNotes(song) {
   const upper = pitches.length ? Math.max(...pitches) + 2 : 84;
   let elapsed = 0;
   const fragment = document.createDocumentFragment();
+  const evidence = normalizeEventEvidence(state.currentSong.eventEvidence, song);
   song.events.forEach((event, index) => {
     const note = document.createElement('button');
     note.type = 'button';
@@ -177,6 +191,11 @@ function drawNotes(song) {
     note.style.top = event.pitch === null ? '88%' : `${(upper - event.pitch) / (upper - lower) * 72}%`;
     const pitch = event.pitch === null ? 'rest' : `${['C', 'C sharp', 'D', 'D sharp', 'E', 'F', 'F sharp', 'G', 'G sharp', 'A', 'A sharp', 'B'][event.pitch % 12]}${Math.floor(event.pitch / 12) - 1}`;
     note.setAttribute('aria-label', `Event ${index + 1}: ${pitch}, ${event.dotted ? 'dotted ' : ''}1/${event.duration} note`);
+    const row = evidence?.events[index];
+    if (row) {
+      note.setAttribute('aria-label', note.getAttribute('aria-label') + '; ' + describeEventEvidence(row));
+      note.classList.toggle('is-low-source-support', event.pitch !== null && row.confidence !== null && row.confidence < .5);
+    }
     note.title = note.getAttribute('aria-label');
     note.tabIndex = index === state.focusedEvent ? 0 : -1;
     fragment.appendChild(note);
@@ -186,6 +205,7 @@ function drawNotes(song) {
 }
 
 function updateNoteSelection() {
+  pitchAuditioner.stop();
   const selection = validScoreSelection(state.selection, state.parsedSong.events.length) ? state.selection : null;
   const selectedEvents = selection ? state.parsedSong.events.slice(selection.start, selection.end) : [];
   const pitches = selectedEvents.filter(event => event.pitch !== null).length;
@@ -203,6 +223,28 @@ function updateNoteSelection() {
   $('#selection-summary').textContent = selection
     ? `${selection.start === selection.end - 1 ? `Event ${selection.end}` : `Events ${selection.start + 1}–${selection.end}`} · ${pitches} ${pitches === 1 ? 'note' : 'notes'}${selectedEvents.length - pitches ? `, ${selectedEvents.length - pitches} rest${selectedEvents.length - pitches === 1 ? '' : 's'}` : ''}`
     : 'No notes selected';
+  const selectedRow = selection && selection.end === selection.start + 1
+    ? normalizeEventEvidence(state.currentSong.eventEvidence, state.parsedSong)?.events[selection.start] : null;
+  $('#selected-note-evidence').textContent = selectedRow ? describeEventEvidence(selectedRow) : '';
+  $('#selected-note-evidence').hidden = !selectedRow;
+  const auditions = $('#pitch-auditions');
+  auditions.replaceChildren();
+  auditions.hidden = !selectedRow?.alternatives.length;
+  for (const candidate of selectedRow?.alternatives ?? []) {
+    const button = document.createElement('button');
+    button.type = 'button'; button.className = 'small-primary';
+    button.textContent = `Hear MIDI ${candidate.midi}`;
+    button.setAttribute('aria-label', `Audition detected source pitch MIDI ${candidate.midi}, single tone`);
+    button.disabled = state.busy || state.inspecting || state.converting;
+    button.addEventListener('click', async () => {
+      if (state.busy || state.inspecting || state.converting) return;
+      const pitch = auditionPitch(state.currentSong.eventEvidence,state.parsedSong,state.selection,candidate.midi);
+      if (pitch === null) return;
+      stopPlayback(); $('#source-audio').pause(); state.excerptPlaying=false;
+      try { await pitchAuditioner.play(pitch,Number($('#volume').value)); } catch(error) { showError(error); }
+    });
+    auditions.appendChild(button);
+  }
   if (selectedEvents.length) {
     $('#selected-duration').value = String(selectedEvents[0].duration);
     $('#selected-dotted').checked = selectedEvents[0].dotted;
@@ -274,6 +316,10 @@ function selectSong(song, { preserveComparison = false } = {}) {
   updateVersionComparison();
   $('#score-input').value = song.rtttl;
   $('#score-bpm').value = String(parsed.bpm);
+  const key=sourceKey(song);
+  $('#source-tonic').value=key?.tonic ?? 'unknown';
+  $('#source-mode').value=key?.mode ?? 'unknown';
+  $('#restyle-source').checked=false;
   for (const row of $$('.song-row')) {
     const selected = row.dataset.songId === String(song.id);
     row.classList.toggle('is-selected', selected);
@@ -395,6 +441,12 @@ function generationOptions({ continuation = false } = {}) {
     repetitionPenalty: 1.2, maxPitchRun: 4, maxMotifRepeats: 3,
     backend: $('#backend').value,
   };
+  options.endingPolicy = continuation ? 'natural' : $('#ending-policy').value;
+  options.stopPolicy=$('#stop-policy').value;
+  options.penaltyPolicy=$('#penalty-policy').value;
+  const controls=$('#repetition-controls').value;
+  if (controls==='none'||controls==='hard') options.repetitionPenalty=1;
+  if (controls==='none'||controls==='soft') {options.maxPitchRun=0;options.maxMotifRepeats=0;}
   if (!Number.isFinite(options.topP) || options.topP < 0.1 || options.topP > 1) throw new Error('Top-p must be between 0.1 and 1.');
   if ($('#tonic').value !== 'auto' && state.profile !== 'none') options.tonic = $('#tonic').value;
   if ($('#mode').value !== 'auto' && state.profile !== 'none') options.mode = $('#mode').value;
@@ -451,23 +503,26 @@ function setBackend(backend, fallbackReason) {
   $('#hardware-status').title = fallbackReason || (cpu ? 'Melody inference uses WebAssembly on your CPU.' : 'Melody inference uses your local GPU through WebGPU.');
 }
 
-async function loadManifest() {
+async function loadManifest(version) {
+  const release=requireModelVersion(version);
   if (state.manifest) return state.manifest;
-  const url = new URL(`${import.meta.env.BASE_URL}model-manifest.json`, window.location.origin);
+  const url = new URL(`${import.meta.env.BASE_URL}${release.manifestPath}`, window.location.origin);
   const controller = new AbortController();
   state.manifestController = controller;
   const timer = setTimeout(() => controller.abort(new Error('The melody model information took too long to load. Check your connection and try again.')), 30000);
   try {
     const response = await fetch(url, { signal: controller.signal });
     if (!response.ok) throw new Error('The melody model information could not load. Check your connection and try again.');
-    state.manifest = await response.json();
+    const manifest=await response.json();
+    validateModelManifest(manifest,version,new URL(import.meta.env.BASE_URL,window.location.origin));
+    state.manifest=manifest; // retain the original exact manifest for worker validation
     return state.manifest;
   } finally { clearTimeout(timer); state.manifestController = null; }
 }
 
 function receiveSong(song) {
   // Validate a completed melody before showing play/download controls.
-  parseRtttl(song.rtttl);
+  const parsed = parseRtttl(song.rtttl);
   if (!state.receivedFirstSong) {
     state.receivedFirstSong = true;
     stopPlayback();
@@ -476,6 +531,8 @@ function receiveSong(song) {
   const record = { ...song, id: song.id ?? `${state.jobId}-${state.incomingSongs.length}`,
     source: state.continuationSource ? state.generationMode : 'generated', parentId: state.continuationSource?.id,
     selectedRange: state.generationSelection ? { ...state.generationSelection } : undefined,
+    eventEvidence: state.continuationSource ? preserveEventEvidence(state.continuationSource.eventEvidence,
+      parseRtttl(state.continuationSource.rtttl), parsed) : null,
     namingPending: state.namingRequested };
   state.incomingSongs.push(record);
   state.songs = appendStudioSongs(state.songs, [record], MAX_SAVED_SONGS);
@@ -618,6 +675,7 @@ async function generate(event, action = {}) {
     options = generationOptions({ continuation: Boolean(promptSong) });
     if (promptSong) {
       options.promptSong = promptSong;
+      options.restyleSource = $('#restyle-source').checked;
       // The source tempo and every source event are preserved by the sampler.
       delete options.bpm; delete options.bpmRange;
     }
@@ -644,11 +702,13 @@ async function generate(event, action = {}) {
     : editMode === 'variation' ? 'Keeping the surrounding notes fixed and varying your selection…'
     : promptSong ? 'Keeping the selected melody and preparing a new phrase…' : 'Getting the browser melody model ready…');
   try {
-    const modelManifest = await loadManifest();
+    const modelVersion=Number($('#model-version').value);
+    requireModelVersion(modelVersion);
+    const modelManifest = await loadManifest(modelVersion);
     await browserCacheReady;
     if (state.jobId !== jobId) return;
     if (state.cancelled) { await finishGeneration({ cancelled: true, songs: [] }); return; }
-    getWorker().postMessage({ type: 'generate', id: state.jobId, options, modelManifest });
+    getWorker().postMessage({ type: 'generate', id: state.jobId, options, modelManifest, modelVersion });
   } catch (error) {
     if (state.jobId !== jobId) return;
     if (state.cancelled) { await finishGeneration({ cancelled: true, songs: [] }); return; }
@@ -707,6 +767,9 @@ function updateStudioButtons() {
   $('#convert-tab').disabled = state.busy;
   $('#compose-tab').disabled = audioWorking;
   $('#continue-song').disabled = busy;
+  $('#restyle-source').disabled = busy;
+  for (const control of $$('#source-tonic, #source-mode, #declare-source-key, #pitch-auditions button')) control.disabled=busy;
+  if (busy) pitchAuditioner.stop();
   $('#converter-controls').disabled = state.converting || state.busy;
   $('#convert-label').textContent = state.inspecting ? 'Reading your recording…' : state.converting ? 'Following the melody…' : 'Convert excerpt';
   $('#cancel-conversion').hidden = !audioWorking;
@@ -874,6 +937,7 @@ function excerptOptions() {
 
 async function playExcerpt() {
   try {
+    pitchAuditioner.stop();
     const options = excerptOptions();
     $('#excerpt-duration').value = String(options.duration); updateWaveformSelection();
     stopPlayback();
@@ -905,7 +969,7 @@ async function convertExcerpt(event) {
     const records = result.candidates.map((candidate, index) => {
       const parsed = parseRtttl(candidate.rtttl);
       return { id: newSongId('converted'), title: candidate.name || `Interpretation ${index + 1}`, name: parsed.name,
-        rtttl: candidate.rtttl, source: 'converted', settings: { ...candidate.settings,
+        rtttl: candidate.rtttl, source: 'converted', eventEvidence: normalizeEventEvidence({version:1,events:candidate.notes}, parsed), settings: { ...candidate.settings,
           conversion: { filename: file.name, ...result.analysis, score: candidate.score } } };
     });
     state.songs = appendStudioSongs(state.songs, records, MAX_SAVED_SONGS);
@@ -951,6 +1015,8 @@ function saveScoreVersion(rtttl, label) {
     const parsed = parseRtttl(rtttl);
     const record = { id: newSongId('edited'), title: `${parsed.name} · ${label}`, name: parsed.name,
       rtttl: rtttl.trim(), source: 'edited', parentId: state.currentSong.id,
+      keyContext: editedKey(state.currentSong, state.parsedSong, parsed), sourceProfile: sourceProfile(state.currentSong),
+      eventEvidence: preserveEventEvidence(state.currentSong.eventEvidence, state.parsedSong, parsed),
       selectedRange: validScoreSelection(state.selection, parsed.events.length) ? { ...state.selection } : null };
     retainSourceVersion(state.currentSong);
     state.songs = appendStudioSongs(state.songs, [record], MAX_SAVED_SONGS);
@@ -966,6 +1032,7 @@ function editSelectedEvents(change, label) {
 
 function selectedPromptSong() {
   return { name: state.parsedSong.name, bpm: state.parsedSong.bpm,
+    keyContext: sourceKey(state.currentSong), sourceProfile: sourceProfile(state.currentSong),
     events: state.parsedSong.events.map(({ pitch, duration, dotted }) => ({ pitch, duration, dotted })) };
 }
 
@@ -1067,6 +1134,18 @@ for (const [id, key] of [['compare-parent', 'parentId'], ['compare-version', 've
   selectSong(song, { preserveComparison: true });
   if (validScoreSelection(range, state.parsedSong.events.length)) selectNoteRange(range.start, range.end - 1);
   void togglePlayback();
+});
+$('#declare-source-key').addEventListener('click', () => {
+  if (state.busy || state.converting || state.inspecting) return;
+  try {
+    const keyContext=declareSourceKey($('#source-tonic').value,$('#source-mode').value);
+    const old=state.currentSong, record={id:newSongId('edited'),name:state.parsedSong.name,
+      title:`${displayTitle(old)} · key metadata`,rtttl:old.rtttl,source:'edited',parentId:old.id,
+      keyContext,sourceProfile:sourceProfile(old),eventEvidence:normalizeEventEvidence(old.eventEvidence,state.parsedSong),
+      selectedRange:state.selection?{...state.selection}:null};
+    retainSourceVersion(old); state.songs=appendStudioSongs(state.songs,[record],MAX_SAVED_SONGS);
+    clearError(); selectSong(record); drawLibrary(); saveLibrary();
+  } catch(error) { showError(error); }
 });
 $('#save-score').addEventListener('click', () => saveScoreVersion($('#score-input').value, 'edited'));
 for (const [id, shift] of [['transpose-down', -1], ['transpose-up', 1]]) {

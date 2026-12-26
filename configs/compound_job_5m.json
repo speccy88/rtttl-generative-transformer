@@ -1,0 +1,29 @@
+{
+  "schema": "rtttl-compound-job-v1",
+  "seed": 42,
+  "minimum_real_families": 100,
+  "model": {
+    "context_events": 256,
+    "d_model": 256,
+    "n_layers": 6,
+    "n_heads": 8,
+    "dropout": 0.1
+  },
+  "training": {
+    "device": "cuda",
+    "precision": "fp16",
+    "microbatch": 4,
+    "accumulation": 8,
+    "epochs": 60,
+    "learning_rate": 0.0003,
+    "weight_decay": 0.01,
+    "warmup_fraction": 0.04,
+    "min_lr_ratio": 0.1,
+    "gradient_clip": 1.0,
+    "checkpoint_every": 20,
+    "patience": 8,
+    "min_delta": 0.001,
+    "augment_semitones": 2,
+    "control_dropout": 0.1
+  }
+}

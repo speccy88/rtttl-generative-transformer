@@ -124,3 +124,6 @@
 .edit-result-note{font-size:11px;line-height:1.7;color:#626b43;background:#efefdf;border-radius:6px;padding:11px 13px;margin:12px 0 0}
 @media(max-width:800px){.roll-help{margin-right:16px;margin-left:16px}.note-editor{padding:13px}.duration-edit select{min-width:100px}.selection-controls label{min-width:72px}.note-edit-actions .small-primary{min-width:74px}.phrase-actions{flex-wrap:wrap}.phrase-actions button{min-width:110px}}
 @media(max-width:640px){.browser-processing,.conversion-advanced{font-size:11px}.source-waveform{height:115px}.roll-help{margin-right:21px;margin-left:21px}.note-editor-heading h3{font-size:14px}.selection-controls label{font-size:10px}.note-editor .field-description,.repair-explanation{font-size:10px}.piano-roll{height:185px}}
+
+/* Dashed outline distinguishes low source support without relying on color. */
+.roll-event.is-low-source-support{outline:1px dashed #48382f;outline-offset:1px}

@@ -87,8 +87,10 @@ export function planBatch(options = {}) {
     return {
       profile: selectedProfile,
       bpm: bpm ?? (range ? range[0] + Math.floor(tempoRng() * (range[1] - range[0] + 1)) : null),
-      tonic: canonicalTonic ?? (profile === 'mixed' ? keys.next().value : 'C'),
-      mode: mode ?? spec?.defaultMode ?? 'major',
+      tonic: spec ? canonicalTonic ?? (profile === 'mixed' ? keys.next().value : 'C') : null,
+      mode: spec ? mode ?? spec.defaultMode : null,
+      keyGuidance: Boolean(spec),
+      keySource: spec ? canonicalTonic && mode ? 'explicit-control' : 'guide-target' : 'none',
       tempoSource: bpm !== null ? 'explicit' : bpmRange !== null ? 'range' : spec ? 'profile_range' : 'model',
       profileSource: profile === 'mixed' ? 'mixed' : profile === null ? 'none' : 'explicit',
     };
@@ -96,12 +98,13 @@ export function planBatch(options = {}) {
 }
 
 export function applyGuidance(logits, allowed, history, tokenizer, settings) {
-  if (!settings.profile) return logits;
-  const spec = PROFILES[settings.profile];
-  if (!spec) throw new Error('Unknown melody guide.');
+  const spec = settings.profile ? PROFILES[settings.profile] : null;
+  if (settings.profile && !spec) throw new Error('Unknown melody guide.');
+  const keyGuidance = settings.keyGuidance ?? Boolean(spec);
+  if (!spec && !keyGuidance) return logits;
   const scores = Float32Array.from(logits);
-  const root = PITCH_CLASSES.indexOf(normalizeTonic(settings.tonic));
-  const scale = new Set(SCALES[settings.mode].map(interval => (interval + root) % 12));
+  const root = keyGuidance ? PITCH_CLASSES.indexOf(normalizeTonic(settings.tonic)) : null;
+  const scale = keyGuidance ? new Set(SCALES[settings.mode].map(interval => (interval + root) % 12)) : null;
   let previous = null;
   for (let i = history.length - 1; i >= 0; i--) {
     if (tokenizer.pitchById.has(history[i])) { previous = tokenizer.pitchById.get(history[i]); break; }
@@ -112,7 +115,8 @@ export function applyGuidance(logits, allowed, history, tokenizer, settings) {
   for (const id of allowed) {
     if (tokenizer.pitchById.has(id)) {
       const pitch = tokenizer.pitchById.get(id);
-      let bias = scale.has(pitch % 12) ? spec.scaleBias : -spec.scaleBias;
+      let bias = scale ? (scale.has(pitch % 12) ? (spec?.scaleBias ?? base.scaleBias) : -(spec?.scaleBias ?? base.scaleBias)) : 0;
+      if (!spec) { scores[id] += bias; continue; }
       const [low, high] = spec.register;
       bias += pitch >= low && pitch <= high ? spec.registerBonus
         : -Math.min(spec.registerPenaltyCap, spec.registerDistancePenalty * (pitch < low ? low - pitch : pitch - high));
@@ -123,9 +127,9 @@ export function applyGuidance(logits, allowed, history, tokenizer, settings) {
         if (distance > spec.leapStart) bias -= Math.min(spec.leapPenaltyCap, spec.leapPenalty * (distance - spec.leapStart));
       }
       scores[id] += bias;
-    } else if (id === tokenizer.restId) {
+    } else if (spec && id === tokenizer.restId) {
       scores[id] += spec.restBias - Math.min(spec.consecutiveRestPenaltyCap, spec.consecutiveRestPenalty * trailingRests);
-    } else if (tokenizer.durationById.has(id)) {
+    } else if (spec && tokenizer.durationById.has(id)) {
       const { duration, dotted } = tokenizer.durationById.get(id);
       let bias = spec.durations.find(row => row[0] === duration)[dotted ? 2 : 1];
       if (currentRest) bias -= Math.min(spec.restDurationPenaltyCap, spec.restDurationPenalty * 4 / duration * (dotted ? 1.5 : 1));

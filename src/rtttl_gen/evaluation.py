@@ -152,6 +152,18 @@ def predictive_metrics(
     pad_id = tokenizer.pad_id
     chunks = [(item["input_ids"].tolist(), [t if t != pad_id else -100 for t in item["targets"].tolist()]) for item in dataset]
     total_nll, token_count = 0.0, 0
+    # Measured teacher-forced factors. Tempo is supplied for the event metric;
+    # original token perplexity retains tempo for backward compatibility.
+    factor_nll = {"tempo": 0.0, "pitch_or_rest": 0.0, "duration": 0.0, "final_stop": 0.0}
+    factor_count = dict.fromkeys(factor_nll, 0)
+    factor_by_id = {i: "tempo" for i in tokenizer.bpm_ids}
+    factor_by_id.update({i: "pitch_or_rest" for i in tokenizer.event_start_ids})
+    factor_by_id.update({i: "duration" for i in tokenizer.duration_ids})
+    factor_by_id[tokenizer.eos_id] = "final_stop"
+    def count_factor(target, nll):
+        factor = factor_by_id[target]
+        factor_nll[factor] += nll
+        factor_count[factor] += 1
     if hasattr(model, "next_logits"):
         ngram_cache: dict[tuple, float] = {}
         for inputs, targets in chunks:
@@ -163,10 +175,12 @@ def predictive_metrics(
                     cache_key = (tuple(context[-getattr(model, "context_length", len(context)):]), target)
                     if cache_key not in ngram_cache:
                         ngram_cache[cache_key] = -model.log_probability(context, target)
-                    total_nll += ngram_cache[cache_key]
+                    nll = ngram_cache[cache_key]
                 else:
                     logits = torch.as_tensor(model.next_logits(context), dtype=torch.float64)
-                    total_nll -= float(F.log_softmax(logits, dim=-1)[target].item())
+                    nll = -float(F.log_softmax(logits, dim=-1)[target].item())
+                total_nll += nll
+                count_factor(target, nll)
                 token_count += 1
     else:
         for offset in range(0, len(chunks), batch_size):
@@ -179,11 +193,26 @@ def predictive_metrics(
                 inputs[row, :len(x)] = torch.tensor(x, device=device)
                 targets[row, :len(y)] = torch.tensor(y, device=device)
             logits = _logits(model(inputs)).float()
-            total_nll += float(F.cross_entropy(logits.reshape(-1, logits.size(-1)), targets.reshape(-1), reduction="sum", ignore_index=-100).item())
-            token_count += sum(sum(t != -100 for t in y) for _, y in batch)
+            losses = F.cross_entropy(logits.reshape(-1, logits.size(-1)), targets.reshape(-1), reduction="none", ignore_index=-100)
+            total_nll += float(losses.sum().item())
+            # Group on CPU after a single device transfer; no per-token GPU sync.
+            for target, nll in zip(targets.reshape(-1).cpu().tolist(), losses.cpu().tolist()):
+                if target != -100:
+                    count_factor(target, nll)
+                    token_count += 1
     cross_entropy = total_nll / token_count if token_count else None
     perplexity = math.exp(cross_entropy) if cross_entropy is not None and cross_entropy < 700 else None
+    events = sum(len(song.events) for song in songs)
+    if factor_count["pitch_or_rest"] != events or factor_count["duration"] != events or factor_count["final_stop"] != len(songs):
+        raise ValueError("Original event coverage mismatch")
     return {
+        "event_likelihood": {
+            "original_events": events,
+            "bits_per_event_given_supplied_tempo_including_final_stop": sum(factor_nll[k] for k in ("pitch_or_rest", "duration", "final_stop")) / (events * math.log(2)) if events else None,
+            "final_stop_bits": factor_nll["final_stop"] / math.log(2) if songs else None,
+            "factors": {k: {"targets": factor_count[k], "nll_bits": factor_nll[k] / math.log(2) if factor_count[k] else None} for k in factor_nll},
+            "scope": "V1 unmasked factors; song-aware event windows, no repeated tempo targets, includes actual final EOS only; cross-representation comparisons require equal visible events and representable roster",
+        },
         "cross_entropy_nats": cross_entropy,
         "perplexity": perplexity,
         "target_tokens": token_count,

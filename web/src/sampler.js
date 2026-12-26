@@ -1,4 +1,6 @@
 import { applyGuidance, createRng, planBatch } from './profiles.js';
+import { createSamplingEvidence, probabilityMap, beatUnits, durationPlan, loopDurationFilter, loopEvidence } from './sampling-evidence.js';
+import { sourceKey, sourceProfile, preserveSourceSettings } from './key-context.js';
 import { eventSeconds, MAX_AUDIO_SECONDS, MAX_EVENTS } from './rtttl.js';
 
 export const DEFAULT_OPTIONS = Object.freeze({
@@ -70,7 +72,7 @@ export function validatePromptSong(song) {
   });
   const durationSeconds = events.reduce((total, event) => total + eventSeconds(song.bpm, event.duration, event.dotted), 0);
   if (durationSeconds > MAX_AUDIO_SECONDS) throw new Error('The source exceeds the five-minute playback limit; select a shorter excerpt.');
-  return { name: typeof song.name === 'string' ? song.name.slice(0, 256) : 'Source', bpm: song.bpm, events, durationSeconds };
+  return { name: typeof song.name === 'string' ? song.name.slice(0, 256) : 'Source', bpm: song.bpm, events, durationSeconds, keyContext: sourceKey(song), sourceProfile: sourceProfile(song) };
 }
 
 function validateContinuationBudget(song, options) {
@@ -89,6 +91,10 @@ function validateContinuationBudget(song, options) {
 export function validateOptions(options = {}) {
   const value = { ...DEFAULT_OPTIONS, ...options };
   const editing = value.editMode !== undefined && value.editMode !== null;
+  if (!['natural','fixed','loop'].includes(value.endingPolicy ?? 'natural')) throw new Error('Unknown ending policy.');
+  if (!['truncated','pre-truncation'].includes(value.stopPolicy ?? 'truncated')) throw new Error('Unknown stop policy.');
+  if (!['multiplicative','additive'].includes(value.penaltyPolicy ?? 'multiplicative')) throw new Error('Unknown repetition penalty policy.');
+  if ((value.endingPolicy ?? 'natural') !== 'natural' && (editing || value.promptSong)) throw new Error('Exact length and beat-aligned loops are new composition options only.');
   const integer = (name, minimum, maximum = Number.MAX_SAFE_INTEGER) => {
     if (!Number.isSafeInteger(value[name]) || value[name] < minimum || value[name] > maximum) {
       throw new Error(`${name} must be an integer from ${minimum} to ${maximum}.`);
@@ -116,12 +122,10 @@ export function validateOptions(options = {}) {
   } else if (value.selection !== undefined || value.editStrength !== undefined) {
     throw new Error('selection and editStrength require editMode variation or repair.');
   }
-  const plan = planBatch(value);
-  if (value.promptSong) for (const settings of plan) {
-    settings.tempoSource = 'prompt';
-    settings.continuation = !editing;
-    if (editing) settings.editMode = value.editMode;
-  }
+  if (value.restyleSource !== undefined && typeof value.restyleSource !== 'boolean') throw new Error('restyleSource must be boolean.');
+  if (value.restyleSource && !value.promptSong) throw new Error('Restyle requires a source melody.');
+  const plan = planBatch(value).map(settings => value.promptSong ?
+    { ...preserveSourceSettings(settings, value.promptSong, value), ...(editing ? { editMode: value.editMode } : {}) } : settings);
   return { options: value, plan };
 }
 
@@ -237,14 +241,14 @@ export function repetitionFilter(logits, allowed, history, options) {
     scores = Float32Array.from(logits);
     const legal = new Set(kept);
     for (const id of new Set(history.slice(-repetitionWindow))) if (legal.has(id)) {
-      scores[id] = scores[id] < 0 ? scores[id] * repetitionPenalty : scores[id] / repetitionPenalty;
+      scores[id] = options.penaltyPolicy === 'additive' ? scores[id]-Math.log(repetitionPenalty) : scores[id] < 0 ? scores[id] * repetitionPenalty : scores[id] / repetitionPenalty;
       counts.penalty_steps = 1;
     }
   }
   return { logits: scores, allowed: kept, counts };
 }
 
-export function sampleToken(logits, allowed, rng, { temperature = .8, topK = 20, topP = .95 } = {}) {
+export function samplingDistribution(logits, allowed, { temperature = .8, topK = 20, topP = .95 } = {}) {
   if (!allowed.length) throw new Error('No legal next melody token.');
   if (!Number.isFinite(temperature) || temperature <= 0 || !Number.isInteger(topK) || topK < 0
     || !Number.isFinite(topP) || topP <= 0 || topP > 1) throw new Error('Invalid sampling settings.');
@@ -253,6 +257,7 @@ export function sampleToken(logits, allowed, rng, { temperature = .8, topK = 20,
   entries.sort((a, b) => b.score - a.score || a.id - b.id);
   if (topK && topK < entries.length) entries = entries.slice(0, topK);
   // Subtract before scaling so even very small positive temperatures are safe.
+  const topKIds=entries.map(e=>e.id);
   const maximum = entries[0].score;
   let sum = 0;
   for (const entry of entries) { entry.probability = Math.exp((entry.score - maximum) / temperature); sum += entry.probability; }
@@ -264,6 +269,13 @@ export function sampleToken(logits, allowed, rng, { temperature = .8, topK = 20,
     sum = entries.reduce((total, entry) => total + entry.probability, 0);
     for (const entry of entries) entry.probability /= sum;
   }
+  return {entries,topKIds};
+}
+export function sampleToken(logits, allowed, rng, options = {}) {
+  const {entries}=samplingDistribution(logits,allowed,options);
+  return sampleEntries(entries,rng);
+}
+function sampleEntries(entries,rng) {
   const random = rng();
   if (!Number.isFinite(random) || random < 0 || random >= 1) throw new Error('Random generator must return a value from 0 to 1, excluding 1.');
   let target = random;
@@ -299,7 +311,7 @@ async function generateEditedSong({ infer, tokenizer, options, settings, seed, c
   const lastToken = 2 + selection.end * 2;
   const suffixEventCount = Math.min(EDIT_LIMITS.suffixEvents, source.events.length - selection.end);
   const lastScoredToken = lastToken + suffixEventCount * 2;
-  const effectiveSettings = { ...settings, bpm: source.bpm, tempoSource: 'prompt', continuation: false,
+  const effectiveSettings = { ...preserveSourceSettings(settings, source, options),
     editMode: options.editMode, editStrength: strength };
   const cache = new Map();
   let inferenceCalls = 0;
@@ -428,12 +440,17 @@ export async function generateSong({ infer, tokenizer, options, settings, seed, 
   const prefixEventCount = prompt?.events.length ?? 0;
   const ids = prompt ? tokenizer.encodePrefix(prompt) : [tokenizer.bosId];
   const history = prompt ? ids.slice(2).filter((_, index) => index % 2 === 0) : [];
-  const minimum = prefixEventCount + options.minEvents;
+  const endingPolicy=options.endingPolicy??'natural',stopPolicy=options.stopPolicy??'truncated';
+  if(!['natural','fixed','loop'].includes(endingPolicy)||!['truncated','pre-truncation'].includes(stopPolicy)) throw new Error('Invalid ending/stop policy.');
+  if(prompt&&endingPolicy!=='natural')throw new Error('Exact length and beat-aligned loops are new composition options only.');
+  const minimum = prefixEventCount + (endingPolicy==='natural'?options.minEvents:options.maxEvents);
   const maximum = prefixEventCount + options.maxEvents;
-  const effectiveSettings = prompt ? { ...settings, bpm: prompt.bpm, tempoSource: 'prompt', continuation: true } : settings;
+  const effectiveSettings = prompt ? preserveSourceSettings(settings, prompt, options) : settings;
   const interventions = { penalty_steps: 0, pitch_run_blocks: 0, motif_blocks: 0 };
   const rng = createRng(`${seed}:melody`);
-  let forcedEos = false;
+  let forcedEos = false, endingReason=null, units=0;
+  const evidence=createSamplingEvidence();
+  const loopPlan=endingPolicy==='loop'?durationPlan(tokenizer,options.maxEvents):null;
   let durationSeconds = prompt?.durationSeconds ?? 0;
   if (!prompt && settings.bpm !== null) ids.push(tokenizer.tokenToId.get(`<BPM_${settings.bpm}>`));
   while (ids.at(-1) !== tokenizer.eosId) {
@@ -456,17 +473,42 @@ export async function generateSong({ infer, tokenizer, options, settings, seed, 
         allowed = [tokenizer.eosId];
       }
     }
-    if (allowed.length === 1 && allowed[0] === tokenizer.eosId) { ids.push(tokenizer.eosId); forcedEos = true; break; }
+    if(endingPolicy!=='natural'&&ids.length>=3&&(ids.length-2)%2){
+      const complete=Math.floor((ids.length-2)/2),remaining=maximum-complete-1;
+      const maxUnits=MAX_AUDIO_SECONDS*tokenizer.bpmById.get(ids[1])*16/60;
+      allowed=endingPolicy==='loop'?loopDurationFilter(allowed,tokenizer,units,remaining,maxUnits,loopPlan)
+        :allowed.filter(id=>units+beatUnits(tokenizer.durationById.get(id))+remaining*2<=maxUnits);
+    }
+    if (allowed.length === 1 && allowed[0] === tokenizer.eosId) {
+      ids.push(tokenizer.eosId); forcedEos = true;
+      endingReason=endingPolicy==='natural'?(Math.floor((ids.length-3)/2)>=maximum?'length-limit':'duration-limit'):endingPolicy==='loop'?'intentional-loop':'requested-length';
+      break;
+    }
     let logits = await infer(neuralContext(ids, contextLength));
     if (isCancelled()) throw new GenerationCancelled();
     if (logits.length !== tokenizer.vocabSize) throw new Error('The model output does not match its vocabulary.');
+    const raw=logits, grammar=[...allowed];
     logits = applyGuidance(logits, allowed, history, tokenizer, effectiveSettings);
+    const guided=logits, boundary=ids.length>=2&&(ids.length-2)%2===0;
     if (ids.length >= 2 && (ids.length - 2) % 2 === 0) {
       const filtered = repetitionFilter(logits, allowed, history, options);
       logits = filtered.logits; allowed = filtered.allowed;
       for (const key of Object.keys(interventions)) interventions[key] += filtered.counts[key];
     }
-    const next = sampleToken(logits, allowed, rng, options);
+    const distribution=samplingDistribution(logits,allowed,options);
+    evidence.observe(raw,grammar,guided,allowed,logits,distribution,tokenizer.eosId,options.temperature??.8,boundary,stopPolicy);
+    let next;
+    if(stopPolicy==='pre-truncation'&&allowed.includes(tokenizer.eosId)){
+      const p=probabilityMap(logits,allowed,options.temperature??.8).get(tokenizer.eosId);
+      const u=rng();
+      if(u<p) next=tokenizer.eosId;
+      else {
+        const pitches=samplingDistribution(logits,allowed.filter(id=>id!==tokenizer.eosId),options);
+        next=sampleEntries(pitches.entries,()=>Math.min(1-Number.EPSILON,(u-p)/(1-p)));
+      }
+    }else next=sampleEntries(distribution.entries,rng);
+    if(next===tokenizer.eosId)endingReason='sampled-eos';
+    if(tokenizer.durationById.has(next))units+=beatUnits(tokenizer.durationById.get(next));
     ids.push(next);
     if (tokenizer.eventStartSet.has(next)) history.push(next);
     if (prompt && tokenizer.durationById.has(next)) {
@@ -481,5 +523,7 @@ export async function generateSong({ infer, tokenizer, options, settings, seed, 
   }
   const song = tokenizer.decode(ids, name);
   return { ...song, settings: { ...effectiveSettings, bpm: song.bpm }, seed, forcedEos, interventions,
+    samplingDiagnostics:evidence.finish({endingPolicy,stopPolicy,penaltyPolicy:options.penaltyPolicy??'multiplicative',endingReason,
+      loop:endingPolicy==='loop'?loopEvidence(song.events):null}),
     continuation: Boolean(prompt), prefixEventCount, generatedEventCount: song.events.length - prefixEventCount };
 }

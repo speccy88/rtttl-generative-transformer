@@ -185,3 +185,34 @@ export async function renderMp3(song, { onProgress = () => {}, ...options } = {}
     worker.postMessage({ samples, sampleRate }, [samples.buffer]);
   });
 }
+
+// Isolated, short tone for an observed source-pitch alternative, never a melody.
+export function createPitchAuditioner() {
+  let context, node, gain, generation=0;
+  function stop() {
+    generation++;
+    if (node) { try { node.stop(); } catch {} node.disconnect(); node=null; }
+    if (gain) { gain.disconnect(); gain=null; }
+  }
+  async function play(midi, volume=.5) {
+    if (!Number.isInteger(midi) || midi<21 || midi>108) throw new Error('Invalid observed pitch.');
+    const level=volumeValue(volume);
+    stop(); const current=generation;
+    const AudioContextClass=globalThis.AudioContext || globalThis.webkitAudioContext;
+    if (!AudioContextClass) throw new Error('This browser does not support Web Audio playback.');
+    context ??=new AudioContextClass();
+    await context.resume();
+    if (current!==generation) return;
+    node=context.createOscillator(); gain=context.createGain();
+    node.type='sine'; node.frequency.value=440*2**((midi-69)/12);
+    const start=context.currentTime+.015, end=start+.25;
+    gain.gain.setValueAtTime(0,start);
+    gain.gain.linearRampToValueAtTime(LEVEL*level,start+.01);
+    gain.gain.setValueAtTime(LEVEL*level,end-.03);
+    gain.gain.linearRampToValueAtTime(0,end);
+    node.connect(gain); gain.connect(context.destination);
+    node.onended=()=>{ if(current===generation) stop(); };
+    node.start(start); node.stop(end);
+  }
+  return {play,stop,async dispose(){stop();if(context){await context.close();context=null;}}};
+}

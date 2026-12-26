@@ -1,6 +1,7 @@
 import * as ort from 'onnxruntime-web/webgpu';
 import { EventTokenizer, GenerationCancelled, generateSong, validateOptions } from './sampler.js';
 import { createModelCache, cachedFetch, loadCachedRuntime } from './model-cache.js';
+import { requireModelVersion, requestedModelVersion, validateModelManifest, modelSessionKey, requireManifestPath } from './model-versions.js';
 import { isWebKitEngine, WEBKIT_CPU_REASON } from './browser-policy.js';
 
 const SITE_BASE = new URL(import.meta.env.BASE_URL, self.location.origin);
@@ -39,7 +40,7 @@ async function releaseSession(session) {
   catch { /* The worker can continue with a fresh CPU session. */ }
 }
 
-async function fetchFile(url, job, label, asJson = false, expectedHash = null) {
+async function fetchFile(url, job, label, asJson = false, expectedHash = null, expectedBytes = null) {
   const abort = new AbortController();
   job.aborts.add(abort);
   const timer = setTimeout(() => abort.abort(new Error(`${label} download timed out. Please retry.`)), MODEL_TIMEOUT_MS);
@@ -63,6 +64,7 @@ async function fetchFile(url, job, label, asJson = false, expectedHash = null) {
         const { done, value } = await reader.read();
         if (done) break;
         chunks.push(value); received += value.byteLength;
+        if (expectedBytes !== null && received > expectedBytes) { await reader.cancel(); await modelCache.delete(url); throw new Error(`${label} exceeds its qualified byte length.`); }
         if (performance.now() - lastProgress > 200) {
           status(job.id, `Loading ${label.toLowerCase()}${fromStorage ? ' from browser storage' : ''}…`, {
             phase: fromStorage ? 'cache' : 'download', receivedBytes: received, totalBytes: total,
@@ -75,6 +77,7 @@ async function fetchFile(url, job, label, asJson = false, expectedHash = null) {
       const bytes = new Uint8Array(await response.arrayBuffer());
       chunks.push(bytes); received = bytes.byteLength;
     }
+    if (expectedBytes !== null && received !== expectedBytes) { await modelCache.delete(url); throw new Error(`${label} does not match its qualified byte length.`); }
     const bytes = new Uint8Array(received);
     let offset = 0;
     for (const chunk of chunks) { bytes.set(chunk, offset); offset += chunk.byteLength; }
@@ -96,19 +99,10 @@ async function fetchFile(url, job, label, asJson = false, expectedHash = null) {
   } finally { clearTimeout(timer); job.aborts.delete(abort); }
 }
 
-async function resolveManifest(value, job) {
+async function resolveManifest(value, job, version) {
   const manifest = value && typeof value === 'object' ? value
-    : await fetchFile(new URL(typeof value === 'string' ? value : 'model-manifest.json', SITE_BASE), job, 'Model manifest', true);
-  if (!manifest.modelUrl || !manifest.tokenizerUrl) throw new Error('The melody model manifest is missing its model or vocabulary URL.');
-  const contextLength = manifest.contextLength ?? 256;
-  if (!Number.isInteger(contextLength) || contextLength < 4 || contextLength > 4096) throw new Error('Invalid model context length in manifest.');
-  if (manifest.vocabSize !== undefined && manifest.vocabSize !== 940) throw new Error('Unsupported melody model vocabulary size.');
-  return {
-    ...manifest, contextLength,
-    modelUrl: new URL(manifest.modelUrl, SITE_BASE).href,
-    tokenizerUrl: new URL(manifest.tokenizerUrl, SITE_BASE).href,
-    runtimeBaseUrl: new URL(manifest.runtimeBaseUrl ?? 'runtime/ort/', SITE_BASE).href,
-  };
+    : await fetchFile(new URL(requireManifestPath(value, version), SITE_BASE), job, 'Model manifest', true);
+  return validateModelManifest(manifest, version, SITE_BASE);
 }
 
 async function runSession(session, context) {
@@ -142,7 +136,8 @@ async function createSession(bytes, backend, job) {
   } catch (error) { await releaseSession(session); throw error; }
 }
 
-async function initialize(manifestInput, backend, job) {
+async function initialize(manifestInput, backend, job, version) {
+  requireModelVersion(version);
   if (!['auto', 'webgpu', 'wasm'].includes(backend)) throw new Error('Backend must be auto, webgpu, or wasm.');
   if (!self.crypto?.subtle) throw new Error('Model verification requires a secure connection. Open the studio at its HTTPS GitHub Pages address.');
   if (isWebKitEngine()) {
@@ -152,9 +147,8 @@ async function initialize(manifestInput, backend, job) {
       status(job.id, 'Preparing local CPU inference…', { phase: 'fallback', backend: 'wasm', fallbackReason: WEBKIT_CPU_REASON });
     }
   }
-  const manifest = await resolveManifest(manifestInput, job);
-  const key = JSON.stringify([manifest.modelUrl, manifest.tokenizerUrl, manifest.runtimeBaseUrl,
-    manifest.modelSha256, manifest.tokenizerSha256, manifest.contextLength]);
+  const manifest = await resolveManifest(manifestInput, job, version);
+  const key = modelSessionKey(manifest);
   if (loaded?.key === key && (backend === 'auto' || loaded.backend === backend)) {
     status(job.id, `Ready on ${loaded.backend === 'webgpu' ? 'WebGPU' : 'CPU'}.`, { phase: 'ready', backend: loaded.backend, ready: true });
     return loaded;
@@ -165,7 +159,7 @@ async function initialize(manifestInput, backend, job) {
     // Downloads are independent; a failure aborts the other request as well.
     try {
       const [bytes, vocabulary] = await Promise.all([
-        fetchFile(manifest.modelUrl, job, 'Melody model', false, manifest.modelSha256),
+        fetchFile(manifest.modelUrl, job, 'Melody model', false, manifest.modelSha256, manifest.modelBytes),
         fetchFile(manifest.tokenizerUrl, job, 'Melody vocabulary', true, manifest.tokenizerSha256),
       ]);
       cached = { key, bytes, tokenizer: new EventTokenizer(vocabulary) };
@@ -204,6 +198,7 @@ async function initialize(manifestInput, backend, job) {
 }
 
 async function perform(message, job) {
+  const version=requestedModelVersion(message); // before fetching anything or choosing a backend
   const backend = message.options?.backend ?? message.backend ?? 'auto';
   // generate + options.promptSong normally opts in to continuation. promptSong is the
   // parsed {name, bpm, events:[{pitch, duration, dotted}]} score. Its events and
@@ -216,7 +211,7 @@ async function perform(message, job) {
   // through up to8 known suffix events; originalChosen may legitimately be true.
   // Validate before any network request, model allocation, or GPU work.
   const validated = message.type === 'generate' ? validateOptions(message.options) : null;
-  let runtime = await initialize(message.modelManifest, backend, job);
+  let runtime = await initialize(message.modelManifest, backend, job, version);
   if (message.type === 'init') { send('done', job.id, { initialized: true, backend: runtime.backend, songs: [] }); return; }
   const { options, plan } = validated;
   const songs = [];
@@ -250,6 +245,8 @@ async function perform(message, job) {
     });
     song.id = `${job.id}-${index}`;
     song.backend = runtime.backend;
+    song.modelVersion=runtime.manifest.version;
+    song.modelReleaseSha256=runtime.manifest.modelSha256;
     songs.push(song);
     send('song', job.id, { song, songIndex: index, numSongs: plan.length, backend: runtime.backend });
   }

@@ -148,6 +148,12 @@ def test_predictive_ce_masks_pad_and_scores_all_original_targets_once():
         assert metrics["cross_entropy_nats"] == pytest.approx(math.log(tokenizer.vocab_size), rel=1e-6)
         assert metrics["perplexity"] == pytest.approx(tokenizer.vocab_size, rel=1e-6)
         assert metrics["grammar_masked"] is False
+        event_count = sum(len(song.events) for song in songs)
+        el = metrics["event_likelihood"]
+        assert el["original_events"] == event_count
+        assert el["bits_per_event_given_supplied_tempo_including_final_stop"] == pytest.approx((2*event_count+len(songs))/event_count*math.log2(tokenizer.vocab_size), rel=1e-6)
+        assert el["factors"]["final_stop"]["targets"] == len(songs)
+        assert el["factors"]["tempo"]["targets"] == len(songs)
 
 
 def test_empty_predictive_split_is_not_fake_zero():

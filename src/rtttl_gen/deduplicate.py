@@ -108,7 +108,7 @@ source manifest can preserve membership even when copies are removed for trainin
     return [songs[i] for i in retained], retained, duplicate_of
 
 
-def group_families(songs: Sequence[Song], near_threshold: float = 0.94) -> tuple[list[str], list[int | None], dict]:
+def group_families(songs: Sequence[Song], near_threshold: float = 0.94, *, max_shingle_postings: int | None = None) -> tuple[list[str], list[int | None], dict]:
     """Cluster exact invariant families plus conservative near-melody edges.
 
 Near edges require >=12 events, >=65% length ratio, >=45% four-gram Jaccard,
@@ -121,6 +121,8 @@ growth and undetected rearrangements remain limitations of this heuristic.
 """
     if not 0 < near_threshold <= 1:
         raise ValueError("near_threshold must be in (0, 1]")
+    if max_shingle_postings is not None and (type(max_shingle_postings) is not int or max_shingle_postings < 1):
+        raise ValueError("invalid shingle postings budget")
     fingerprints = [family_fingerprint(s) for s in songs]
     exact_seen, duplicate_of = {}, []
     for index, song in enumerate(songs):
@@ -150,12 +152,16 @@ growth and undetected rearrangements remain limitations of this heuristic.
     inverted = defaultdict(list)
     approximate_pairs = []
     candidate_comparisons = 0
+    postings_examined = 0
     for i, (sequence, group_grams) in enumerate(zip(sequences, grams)):
         eligible = len(sequence) >= 12 and len(set(sequence)) >= 4
         if not eligible:
             continue
         shared = Counter()
         for gram in group_grams:
+            postings_examined += len(inverted[gram])
+            if max_shingle_postings is not None and postings_examined > max_shingle_postings:
+                raise ValueError("near_family_postings_budget_exceeded_not_skipped")
             shared.update(inverted[gram])
         for j in sorted(shared):
             other = sequences[j]
@@ -202,6 +208,7 @@ growth and undetected rearrangements remain limitations of this heuristic.
         "largest_family_size": max(sizes.values(), default=0),
         "approximate_pair_count": len(approximate_pairs),
         "approximate_candidate_comparisons": candidate_comparisons,
+        **({"candidate_postings_examined": postings_examined, "candidate_postings_limit": max_shingle_postings} if max_shingle_postings is not None else {}),
         "identity_pairs": identity_pairs, "approximate_pairs": approximate_pairs,
         "method": {
             "exact": "resolved pitch/duration/dot events and BPM; names ignored",
@@ -217,7 +224,7 @@ growth and undetected rearrangements remain limitations of this heuristic.
             "Common motifs can cause false-positive grouping; grouping errs toward leakage prevention.",
             "Connected components can include indirectly linked variants.",
             "Short/low-information songs receive only exact invariant family matching.",
-            "No candidate cap; inverted-index worst-case time can still be quadratic for repetitive corpora.",
+            ("Posting cap enforced; repetitive corpora exceeding it are refused, not silently skipped." if max_shingle_postings is not None else "No candidate cap; inverted-index worst-case time can still be quadratic for repetitive corpora."),
         ],
     }
     return families, duplicate_of, report

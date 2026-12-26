@@ -1,0 +1,33 @@
+{
+  "schema": "rtttl-v1-production-baseline-v1",
+  "source_commit": "0b327f313afb2dc5481d96b8cd4e36b249da98da",
+  "source_tree": "f05a66287709adc6c7f9a0e10edb0a5c7ab8a674",
+  "pages_workflow_id": 39524792624,
+  "pages_verified_conclusion": "success",
+  "manifest_url": "https://speccy88.github.io/rtttl-generative-transformer/model-manifest.json",
+  "source_manifest_sha256": "460b272854295b6a22ff88c595e2078de2201e1ce4c95711cb53747968aa2a01",
+  "manifest": {
+    "version": 1,
+    "modelUrl": "https://huggingface.co/charlie88agent/rtttl-generative-transformer/resolve/6b703647b135f1e857bf6e77b1d751cd3c137b23/browser/model.onnx",
+    "tokenizerUrl": "https://huggingface.co/charlie88agent/rtttl-generative-transformer/resolve/6b703647b135f1e857bf6e77b1d751cd3c137b23/browser/tokenizer.json",
+    "modelBytes": 8784194,
+    "modelSha256": "2903d830ed8226466fa54e1520c74a162f1745bf92b3e70c29a85e6beb79f6ba",
+    "tokenizerSha256": "0d294b28e14689544db7ab74f690e432f5dd02bb7dbcfc620b0f5937fe31252b",
+    "contextLength": 256,
+    "vocabSize": 940,
+    "runtimeBaseUrl": "runtime/ort/",
+    "inputName": "input_ids",
+    "outputName": "logits",
+    "sourceWeightsSha256": "80ca4903e453d84ced365107869b696722afc614b8a4b157023db01f451eb667"
+  },
+  "package_lock_sha256": "7de84add2ca94c6fd6b1d68c98d48f83fb04236ffcf7d5495ea313608e305143",
+  "runtime": {
+    "onnxruntime-web": "1.30.0",
+    "browser_backend_observed_in_current_session": null
+  },
+  "historical_mps_comparison": "results/mps_finetune.json",
+  "historical_checkpoint_sha256": "cf6b1b31363ba6dcc1b835b4327489700604c542633953621359ede43d9ce55d",
+  "relation_to_release": "historical checkpoint and exported safetensors are different byte artifacts; equivalence requires actual authorized tensor verification",
+  "historical_full_test_perplexity_applies_to_release": false,
+  "actual_new_model_inference": false
+}
