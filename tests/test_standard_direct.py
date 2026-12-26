@@ -87,3 +87,24 @@ def test_actual_direct_numeric_resume_requires_clean_terminal(tmp_path):
     for k in a["model"]:torch.testing.assert_close(a["model"][k],b["model"][k],rtol=0,atol=0)
     assert a["scheduler"]==b["scheduler"]
     assert json.loads((part/"validation-latest.json").read_text())==json.loads((full/"validation-latest.json").read_text())
+
+def test_standard_progress_complete_patience_cooperative_and_legacy(tmp_path):
+    torch.set_num_threads(1);dev=torch.device("cpu")
+    train=CompoundDataset([Song("numeric",120,(Event(60,4),Event(64,4))),Song("numeric",121,(Event(61,4),Event(65,4)))],4)
+    val=train
+    def build():
+        torch.manual_seed(42);return CompoundTransformer(context_events=4,d_model=16,n_layers=1,n_heads=2,dropout=.1)
+    def run(name,epochs,patience,*,stop=lambda:False,limit=None,progress=True):
+        cfg=dict(seed=42,training=dict(microbatch=1,accumulation=1,epochs=epochs,precision="fp32",learning_rate=.001,weight_decay=.01,warmup_fraction=.04,min_lr_ratio=.1,gradient_clip=1.,checkpoint_every=1,patience=patience,min_delta=.001))
+        result=train_core(model=build(),train=train,val=val,config=cfg,run=_private_run(tmp_path/name,create=True),identity="a"*64,device=dev,stop_after_steps=limit,stop_requested=stop,validation_fn=lambda *_:dict(bits_per_event=1.0,events=4),record_standard_progress=progress)
+        return result
+    full=run("full",3,8)
+    assert (full["status"],full["step"],full["completed_epochs"],full["stale_validations"],full["stop_reason"])==("complete",6,3,2,"full-schedule")
+    patience=run("patience",6,1)
+    assert (patience["status"],patience["step"],patience["completed_epochs"],patience["stale_validations"],patience["stop_reason"])==("complete",4,2,1,"patience")
+    coop=run("cooperative",6,8,stop=lambda:True)
+    assert (coop["status"],coop["step"],coop["completed_epochs"],coop["stale_validations"],coop["stop_reason"])==("cooperative-stop",0,0,0,"cooperative")
+    bounded=run("bounded",6,8,limit=1)
+    assert (bounded["status"],bounded["step"],bounded["completed_epochs"],bounded["stale_validations"],bounded["stop_reason"])==("pilot-stopped",1,0,0,"segment-update-limit")
+    old=run("legacy",2,8,progress=False)
+    assert not {"completed_epochs","stale_validations","stop_reason"}.intersection(old)

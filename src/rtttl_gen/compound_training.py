@@ -229,12 +229,13 @@ def validate(model,dataset,batch_size,device):
     tot["bits_per_event"]=tot["nll"]/math.log(2)/tot["events"]
     return tot
 
-def train_core(*,model,train,val,config,run,identity,device,stop_after_steps=None,resume=False,stop_requested=lambda:False,loss_fn=compound_loss,collate_fn=collate_compound,validation_fn=validate,group_counts_fn=None,resource_only=False,direct_checkpoint_io=False):
+def train_core(*,model,train,val,config,run,identity,device,stop_after_steps=None,resume=False,stop_requested=lambda:False,loss_fn=compound_loss,collate_fn=collate_compound,validation_fn=validate,group_counts_fn=None,resource_only=False,direct_checkpoint_io=False,record_standard_progress=False):
     """Caller owns device admission and external guard. CPU used only in tests."""
     t=config["training"];seed=config["seed"];micro=t["microbatch"];acc=t["accumulation"]
     batches=math.ceil(len(train)/micro);updates_per_epoch=math.ceil(batches/acc)
     # bucket pools each contain a multiple of microbatch except final pool.
     standard_planned=updates_per_epoch*t["epochs"]
+    if record_standard_progress and resource_only:raise ValueError("Standard progress cannot be recorded for resource-only mode")
     if resource_only and (resume or stop_after_steps!=200 or val is not None):raise ValueError("Resource-only mode is fresh exactly 200 update limit, no validation or checkpoint reuse")
     planned=max(200,standard_planned) if resource_only else standard_planned
     epochs=max(t["epochs"],math.ceil(planned/updates_per_epoch)) if resource_only else t["epochs"]
@@ -269,6 +270,14 @@ def train_core(*,model,train,val,config,run,identity,device,stop_after_steps=Non
             cuda_rng=torch.cuda.get_rng_state_all() if device.type=="cuda" else [])
         return save_state(run,state,identity,best,direct=direct_checkpoint_io)
     if not resume and not resource_only:checkpoint()
+    def standard_progress(result):
+        # Only reviewed standard native caller opts in. Existing historical
+        # training/status schemas and resource-only output remain unchanged.
+        if record_standard_progress:
+            status=result["status"]
+            reason=("full-schedule" if epoch==t["epochs"] else "patience") if status=="complete" else "cooperative" if status=="cooperative-stop" else "segment-update-limit"
+            result.update(completed_epochs=epoch,stale_validations=stale,stop_reason=reason)
+        return result
     def resource_result():
         return dict(status="resource-pilot-complete" if step==200 else "resource-pilot-partial",step=step,planned=planned,standard_planned=standard_planned,events_seen=events_seen,parameters=model.parameter_count(),seconds=time.monotonic()-started,observed_work_events_this_invocation=observed_work_events,resource_only=True,quality_evaluated=False,release_eligible=False,weights_retained=False,checkpoint_retained=False)
     while epoch<epochs and stale<t["patience"]:
@@ -280,7 +289,7 @@ def train_core(*,model,train,val,config,run,identity,device,stop_after_steps=Non
                 if resource_only:return resource_result()
                 current=_read_json(run/"state-index.json")["latest"]["step"]
                 if current<step:checkpoint()
-                return dict(status="cooperative-stop",step=step,planned=planned,events_seen=events_seen,parameters=model.parameter_count(),seconds=time.monotonic()-started,observed_work_events_this_invocation=observed_work_events)
+                return standard_progress(dict(status="cooperative-stop",step=step,planned=planned,events_seen=events_seen,parameters=model.parameter_count(),seconds=time.monotonic()-started,observed_work_events_this_invocation=observed_work_events))
             update_started=time.monotonic()
             groups=order[cursor:cursor+acc]
             # Count denominators before forward; no equal microbatch weighting.
@@ -331,7 +340,7 @@ def train_core(*,model,train,val,config,run,identity,device,stop_after_steps=Non
             if step%t["checkpoint_every"]==0 or stop_requested() or stop_after_steps is not None and invocation_steps>=stop_after_steps:
                 checkpoint()
             if stop_requested() or stop_after_steps is not None and invocation_steps>=stop_after_steps:
-                return dict(status="cooperative-stop" if stop_requested() else "pilot-stopped",step=step,planned=planned,events_seen=events_seen,parameters=model.parameter_count(),seconds=time.monotonic()-started,observed_work_events_this_invocation=observed_work_events)
+                return standard_progress(dict(status="cooperative-stop" if stop_requested() else "pilot-stopped",step=step,planned=planned,events_seen=events_seen,parameters=model.parameter_count(),seconds=time.monotonic()-started,observed_work_events_this_invocation=observed_work_events))
         if stop_requested() or stop_after_steps is not None and invocation_steps>=stop_after_steps:break
     if resource_only:return resource_result()
-    return dict(status="complete" if epoch==t["epochs"] or stale>=t["patience"] else "cooperative-stop" if stop_requested() else "pilot-stopped",step=step,planned=planned,events_seen=events_seen,parameters=model.parameter_count(),seconds=time.monotonic()-started,observed_work_events_this_invocation=observed_work_events,best_validation_bits_per_event=best_loss)
+    return standard_progress(dict(status="complete" if epoch==t["epochs"] or stale>=t["patience"] else "cooperative-stop" if stop_requested() else "pilot-stopped",step=step,planned=planned,events_seen=events_seen,parameters=model.parameter_count(),seconds=time.monotonic()-started,observed_work_events_this_invocation=observed_work_events,best_validation_bits_per_event=best_loss))

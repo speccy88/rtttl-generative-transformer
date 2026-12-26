@@ -28,6 +28,11 @@ The initial actual run must be separately authorized in the established
 sole-owned Athena guard (2 GiB cgroup, swap limit zero, 60 seconds preflight,
 240 seconds hard runtime, 145 seconds child timeout, global swap delta zero,
 existing host/GPU/disk guards, exact CUDA runtime/readback and lock).
+The standard-only scalar status explicitly reports completed epochs, actual stale
+validation counter, and full-schedule/patience/cooperative/update-limit stop
+reason from the unchanged training implementation. The outer guard checks
+these against the exact validation and update ledger. No checkpoint load
+is necessary to infer a stop reason.
 The outer guard is not yet sealed; no actual execution.
 
 Resume requires exact independently certified previous segment terminal

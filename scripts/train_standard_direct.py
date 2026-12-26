@@ -131,7 +131,7 @@ def main(argv=None):
             interrupted=True
         prev={sig:signal.signal(sig,stop) for sig in (signal.SIGINT,signal.SIGTERM)}
         try:
-            result=train_core(model=model,train=td,val=vd,config=config,run=run,identity=digest(receipt),device=device,stop_after_steps=a.segment_updates,resume=a.resume,stop_requested=lambda:interrupted or time.monotonic()-started>=110,direct_checkpoint_io=True,**kwargs)
+            result=train_core(model=model,train=td,val=vd,config=config,run=run,identity=digest(receipt),device=device,stop_after_steps=a.segment_updates,resume=a.resume,stop_requested=lambda:interrupted or time.monotonic()-started>=110,direct_checkpoint_io=True,record_standard_progress=True,**kwargs)
         finally:
             for sig,handler in prev.items():signal.signal(sig,handler)
         index_path=run/"state-index.json";_owned_file(index_path);index=_read_json(index_path)
