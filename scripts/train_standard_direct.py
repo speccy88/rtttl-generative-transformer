@@ -13,9 +13,10 @@ import sys
 import time
 ROOT=Path(__file__).resolve().parents[1];sys.path.insert(0,str(ROOT/"src"))
 from rtttl_gen.evaluation_protocol import clean_source_commit,sha_file,digest,SHA
-# Explicitly disabled pending independently reviewed >=100-train-family corpus.
-# Future reviewed source revision seals both checksums and stats digests only.
-APPROVED_DATASET=None
+# Independently reviewed normal release builder corpus, 101 real TRAIN families.
+# No final test bytes are staged, and only C is admitted by this source revision.
+APPROVED_DATASET=("73771b0369cf0c34f1740848a51ef519c4462ff417f7a1a398a693e9a57727ff","486238680eb3a46772bd397dbb0958faf10c14bb78d0a1bf1204c9fad005908c")
+APPROVED_ARM="C"
 CONFIGS={"C":"v1_release_job_2m.json","D":"compound_job_2m.json"}
 RUN_SCHEMAS={"C":"rtttl-v1-release-run-v1","D":"rtttl-compound-run-v1"}
 STATUS_SCHEMA="rtttl-standard-direct-training-segment-v1"
@@ -89,8 +90,8 @@ def main(argv=None):
     prior=(a.prior_terminal,a.prior_terminal_sha256,a.prior_status_sha256,a.prior_index_sha256,a.prior_checkpoint_sha256)
     if (a.resume and not all(prior)) or (not a.resume and any(prior)):p.error("Exact prior clean terminal, status, index and checkpoint pins for resume only")
     if a.plan:
-        print(json.dumps(dict(status="plan-only",arm=a.arm,standard_config_sha256=sha_file(cpath),dataset_approved=APPROVED_DATASET is not None,minimum_real_training_families=100,standard_epochs=60,segment_update_limit=a.segment_updates,calendar_limit_seconds=110,release_authorized=False,validation_only=True,private_checkpoint=True,checkpoint_io=DIRECT_IO,actual_dispatch=False)));return 0
-    if APPROVED_DATASET is None or not all((a.data,a.run)) or (a.checksums_sha256,a.stats_sha256)!=APPROVED_DATASET:p.error("Exact independently approved standard corpus required")
+        print(json.dumps(dict(status="plan-only",arm=a.arm,standard_config_sha256=sha_file(cpath),dataset_approved=APPROVED_DATASET is not None and a.arm==APPROVED_ARM,minimum_real_training_families=100,standard_epochs=60,segment_update_limit=a.segment_updates,calendar_limit_seconds=110,release_authorized=False,validation_only=True,private_checkpoint=True,checkpoint_io=DIRECT_IO,actual_dispatch=False)));return 0
+    if APPROVED_DATASET is None or a.arm!=APPROVED_ARM or not all((a.data,a.run)) or (a.checksums_sha256,a.stats_sha256)!=APPROVED_DATASET:p.error("Exact independently approved standard corpus required")
     run=a.run.absolute()
     if run.resolve()!=run or run.is_relative_to(ROOT) or not run.name.startswith("standard-"+a.arm+"-") or run.exists()!=a.resume:p.error("Distinct private standard namespace required")
     started=time.monotonic();os.environ.setdefault("CUBLAS_WORKSPACE_CONFIG",":4096:8")
@@ -101,6 +102,7 @@ def main(argv=None):
     from rtttl_gen.checkpoint_direct import sha256_owned
     from rtttl_gen.compound_training import verified_corpus,_private_run,run_lock,_atomic_json,_read_json,_owned_file,_validate_pointer,train_core
     stats,count=verify_training_data(a.data,a.checksums_sha256,a.stats_sha256)
+    if count!=101 or stats["independent_real_families"]!=143 or any((stats["split_counts"][k]["families"],stats["split_counts"][k]["events"])!=pair for k,pair in (("train",(101,8985)),("val",(19,1850)),("test",(23,1939)))):raise ValueError("Exact reviewed standard C corpus summarized roster required")
     train,val,proof=verified_corpus(a.data,a.checksums_sha256,100)
     if proof["independent_real_training_families"]!=count:raise ValueError("Training family count drift")
     torch.set_num_threads(2);torch.use_deterministic_algorithms(True)

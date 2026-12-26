@@ -20,10 +20,10 @@ def test_preserves_standard_full_schedule_and_closed_cli():
             assert schedule["planned"]==schedule["updates_per_epoch"]*60 and schedule["epochs"]==60
         assert digest(standard)==before and standard["minimum_real_families"]==100
         script=str(ROOT/"scripts/train_standard_direct.py")
-        plan=json.loads(subprocess.check_output([sys.executable,"-B",script,"--arm",arm,"--plan"],text=True))
-        assert not plan["dataset_approved"] and not plan["release_authorized"] and plan["minimum_real_training_families"]==100
-        assert subprocess.run([sys.executable,"-B",script,"--arm",arm,"--execute"],capture_output=True).returncode!=0
-        assert subprocess.run([sys.executable,"-B",script,"--arm",arm,"--plan","--resume"],capture_output=True).returncode!=0
+        plan=json.loads(subprocess.check_output([sys.executable,"-I","-B",script,"--arm",arm,"--plan"],text=True))
+        assert plan["dataset_approved"] is (arm=="C") and not plan["release_authorized"] and plan["minimum_real_training_families"]==100
+        assert subprocess.run([sys.executable,"-I","-B",script,"--arm",arm,"--execute"],capture_output=True).returncode!=0
+        assert subprocess.run([sys.executable,"-I","-B",script,"--arm",arm,"--plan","--resume"],capture_output=True).returncode!=0
 def make_meta_data(path,n,fixture=False):
     path.mkdir(mode=0o700)
     manifest=[dict(status="retained",id=str(i),family_id=str(i),split="train" if i<n else "validation" if i==n else "test",normalized_id="n"+str(i)) for i in range(n+2)]
