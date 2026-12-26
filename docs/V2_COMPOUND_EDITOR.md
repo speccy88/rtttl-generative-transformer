@@ -30,3 +30,40 @@ invariance, finite backward, deterministic corruption, clean controls,
 unchanged option and exact locked-event restoration. Actual corpus training,
 native CUDA evaluation, acoustic evidence and calibrated reranking are
 separate work. No learned quality or musical preference claim.
+
+## Guard-required private H trainer
+
+```sh
+python scripts/train_editor.py --config configs/editor_job_5m.json --plan
+# Future separately approved native run only:
+python scripts/train_editor.py --config configs/editor_job_5m.json --execute \
+  --data PRIVATE_REVIEWED_RELEASE_CORPUS --checksums-sha256 EXACT_RECEIPT_SHA \
+  --run NEW_PRIVATE_RUN --stop-after-steps 200
+```
+
+The plan does not dispatch. Actual execution requires exactly CUDA torch
+2.13.0+cu126, SM75, and a separately approved external guard. Causal compound
+FP16 smoke does not itself admit the bidirectional editor; review H-specific
+kernel, AMP/scaler and memory behavior before a physical trial. There is no
+CPU fallback. Trainer validates the same exact release dataset/manifest and
+train/validation content, requires at least 100 distinct genuine *pitched*
+training families (not synthetic or held-out), and never opens final test
+songs. Fresh weights only. Checkpoint resume is exact private source/config/
+corpus/runtime-bound, content-addressed, weights-only and lock-protected.
+Train loss normalizes by total selected pitched targets across the optimizer
+accumulation group. Each seeded training example is one selected pitched span,
+not equivalent to exposing an entire causal song. Repeated work after crash
+is distinguished by invocation ID and initial committed step.
+
+The validation suite freezes one selection span per pitched validation song
+and applies five separately reported corruption strata: clean, masked,
+semitone, octave, mixed. Reports exact pitch target counts, top1/top3, exact
+span, false clean edit, corrupted pitch correction, masked restoration,
+unchanged observed-only baseline, and actual code-owned outside-selection
+pitch/rest/rhythm/BPM lock checks. Missing denominators are null. All-rest
+songs are explicitly excluded and counted, not converted to successes.
+Selection uses the lowest fixed validation selected-pitch NLL. No final-test
+selection, no generated note/event sequences written, no playback, no
+acoustic or general music-quality claim. Separate aligned real/synthetic
+audio transcription evidence and protected-melody safeguards are mandatory
+for any future user-facing release.

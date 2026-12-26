@@ -248,3 +248,7 @@ docs/V2_MATCHED_LIKELIHOOD.md
 src/rtttl_gen/family_gate.py
 tests/test_family_gate.py
 src/rtttl_gen/matched_protocol.py
+configs/editor_job_5m.json
+scripts/train_editor.py
+src/rtttl_gen/editor_training.py
+tests/test_editor_training.py

@@ -29,7 +29,7 @@ def plan():
             full_schedule_preserved=True,minimum_real_families=c["minimum_real_families"],required=["exact eligible family split and checked checksum receipt","native CUDA smoke","sole external watchdog and source pin"]))
     jobs.extend([
         dict(id="G-scale",arm="G",status="conditional",required=["safe measured smaller pilot","adequate eligible corpus","32M exact architecture candidate and reviewed guard"]),
-        dict(id="H-editor",arm="H",status="conditional",required=["eligible corpus","guarded editor training adapter","real aligned acoustic test or separately labeled synthetic accuracy"]),
+        dict(id="H-editor",arm="H",status="blocked",backend="CUDA-only",config="editor_job_5m.json",config_file_sha256=sha_file(ROOT/"configs"/"editor_job_5m.json"),parameters=4900144,pilot_updates=200,required=["100 independently retained real pitched TRAINING families","exact native CUDA and separately reviewed editor-specific FP16 optimizer proof","sole external watchdog and source pin","fixed corruption validation distinct from acoustic accuracy","real aligned acoustic test before any acoustic claim"]),
         dict(id="release-comparison",status="blocked",required=["actual V1 original browser sampler and V2 browser export","full matched event context, novelty, locked editing and latency checks","valid source/weights/rights","sealed confirmation; no retuning after opening"]),
     ])
     return dict(schema="rtttl-v2-experiment-plan-v1",status="plan-only",protocol_sha256=protocol_sha(),
