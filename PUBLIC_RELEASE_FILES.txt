@@ -262,3 +262,6 @@ docs/V2_FINAL_QUALIFICATION.md
 scripts/evaluate_compound.py
 src/rtttl_gen/compound_final.py
 tests/test_compound_final.py
+web/scripts/v1-pair-evidence.mjs
+web/scripts/aggregate-v1-pair.mjs
+web/src/v1-pair-evidence.test.js

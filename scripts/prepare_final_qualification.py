@@ -32,7 +32,7 @@ def plan(*,checksums=None,checksums_sha256=None,summary=None,selection=None,sele
     if selected is None:blockers.append("explicit-review-choice-bound-to-exact-validation-results")
     # These gaps describe actual missing integration/measurement. A caller
     # cannot set booleans in arbitrary JSON to waive them.
-    blockers.extend(["native-actual-A-B-final-confirmation-adapter",
+    blockers.extend(["actual-guarded-A-B-final-pair-and-browser-provider-evidence",
         "actual-matched-heldout-compound-fixed-suite-and-missing-studio-shipped-adapters",
         "own-training-novelty-and-independent-rights-review",
         "actual-export-identity-and-browser-provider-qualification",

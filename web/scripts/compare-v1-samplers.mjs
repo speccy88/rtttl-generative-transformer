@@ -1,6 +1,8 @@
 // Exact A/B same-model JS sampler experiment. Actual execution explicitly
 // local Node WASM only, never called browser/WebGPU, no music files/logits.
 import { createHash } from 'node:crypto';
+import { execFileSync } from 'node:child_process';
+import { scheduleDigest,verifyPairReceipt,verifyFinalSeal } from './v1-pair-evidence.mjs';
 import { readFile, lstat, realpath, mkdir, open } from 'node:fs/promises';
 import { dirname, isAbsolute, join, resolve } from 'node:path';
 import { pathToFileURL, fileURLToPath } from 'node:url';
@@ -29,9 +31,10 @@ export function schedule(phase,suite,sampler){
  }
  return rows;
 }
-async function importPinned(checkout,arm){
+async function importPinned(checkout,arm,requireCommit=false){
  const dir=await realpath(checkout);
  if(!isAbsolute(checkout)||dir!==resolve(checkout))throw Error('Exact absolute source checkout required');
+ if(requireCommit&&execFileSync('git',['rev-parse','HEAD'],{cwd:dir,encoding:'utf8'}).trim()!==PINS.source_pins[arm].commit)throw Error('Exact final source commit mismatch');
  for(const [name,expected] of Object.entries(PINS.source_pins[arm].files)){
   const path=join(dir,name);const st=await lstat(path);
   if(!st.isFile()||st.isSymbolicLink()||await realpath(path)!==path||sha(await readFile(path))!==expected)throw Error('Pinned sampler dependency mismatch: '+name);
@@ -89,18 +92,55 @@ export async function executePair({rows,arms,modules,tokenizerData,infer,append,
  }
  return {complete:true,counts};
 }
+function cleanRunner(){
+ const st=execFileSync('git',['status','--porcelain','--untracked-files=no'],{cwd:root,encoding:'utf8'}).trim();
+ const commit=execFileSync('git',['rev-parse','HEAD'],{cwd:root,encoding:'utf8'}).trim();
+ if(st||!/^[a-f0-9]{40}$/.test(commit))throw Error('Freeze exact clean runner source');
+ return commit;
+}
+export async function readPinnedPrivate(path,expected,maxBytes){
+ if(typeof path!=='string'||!isAbsolute(path)||!/^[a-f0-9]{64}$/.test(expected||''))throw Error('Exact private receipt path and SHA required');
+ const canonical=resolve(path),real=await realpath(path);if(real!==canonical)throw Error('Linked receipt rejected');
+ const handle=await open(canonical,'r');
+ try{
+  const st=await handle.stat(),ls=await lstat(canonical);
+  if(!st.isFile()||!ls.isFile()||ls.isSymbolicLink()||st.dev!==ls.dev||st.ino!==ls.ino||st.nlink!==1||st.size>maxBytes||st.mode&0o077||typeof process.getuid!=='function'||st.uid!==process.getuid())throw Error('Private owned receipt required');
+  const bytes=await handle.readFile();
+  if(bytes.length!==st.size||sha(bytes)!==expected)throw Error('Receipt bytes drift');
+  return bytes.toString('utf8');
+ }finally{await handle.close()}
+}
+export function expectedPairHeader(phase,suite,sampler){
+ return {phase,suite,sampler,arms:['A','B'],source_pins:PINS.source_pins,modelSha256:manifest.modelSha256,tokenizerSha256:manifest.tokenizerSha256};
+}
+export async function verifyConfirmationInputs(args,header,runner){
+ const [v,lines,guard,seal]=await Promise.all([
+  readPinnedPrivate(args['--validation-manifest'],args['--validation-manifest-sha256'],1024*1024),
+  readPinnedPrivate(args['--validation-attempts'],args['--validation-attempts-sha256'],32*1024*1024),
+  readPinnedPrivate(args['--validation-terminal'],args['--validation-terminal-sha256'],1024*1024),
+  readPinnedPrivate(args['--confirmation-seal'],args['--confirmation-seal-sha256'],1024*1024)]);
+ const prereq=verifyPairReceipt({header:JSON.parse(v),expected:{phase:'validation',suite:header.suite,sampler:header.sampler,arms:['A','B'],source_pins:header.source_pins,modelSha256:header.modelSha256,tokenizerSha256:header.tokenizerSha256,runner_source_commit:runner},
+  rows:schedule('validation',header.suite,header.sampler),records:lines.trimEnd().split('\n').map(x=>JSON.parse(x)),manifestSha:args['--validation-manifest-sha256'],attemptsSha:args['--validation-attempts-sha256'],terminal:JSON.parse(guard),terminalSha:args['--validation-terminal-sha256']});
+ verifyFinalSeal(JSON.parse(seal),{runner_source_commit:runner,modelSha256:header.modelSha256,tokenizerSha256:header.tokenizerSha256,source_pins_sha256:sha(JSON.stringify(header.source_pins)),suite:header.suite,sampler:header.sampler,schedule_sha256:header.schedule_sha256,validation_manifest_sha256:prereq.manifest_sha256,validation_attempts_sha256:prereq.attempts_sha256,validation_terminal_sha256:prereq.terminal_sha256});
+ return {...prereq,confirmation_seal_sha256:args['--confirmation-seal-sha256']};
+}
 async function main(){
- const argv=process.argv.slice(2),args={};for(let i=0;i<argv.length;i++){const k=argv[i];if(k==='--plan'||k==='--execute'||k==='--experimental-B-policy'){args[k]=true;continue}if(!['--phase','--suite','--sampler','--A-source','--B-source','--model','--output'].includes(k)||i+1===argv.length)throw Error('Invalid CLI option');args[k]=argv[++i]}
+ const argv=process.argv.slice(2),args={};for(let i=0;i<argv.length;i++){const k=argv[i];if(k==='--plan'||k==='--execute'||k==='--experimental-B-policy'){args[k]=true;continue}if(!['--phase','--suite','--sampler','--A-source','--B-source','--model','--output','--validation-manifest','--validation-manifest-sha256','--validation-attempts','--validation-attempts-sha256','--validation-terminal','--validation-terminal-sha256','--confirmation-seal','--confirmation-seal-sha256'].includes(k)||i+1===argv.length)throw Error('Invalid CLI option');args[k]=argv[++i]}
  if(!!args['--plan']===!!args['--execute'])throw Error('Select --plan or --execute');
  const phase=args['--phase'],suite=args['--suite'],sampler=args['--sampler'];
  const rows=schedule(phase,suite,sampler),arms=args['--experimental-B-policy']?['A','B','B-policy']:['A','B'];
- const header={schema:'rtttl-v1-js-sampler-pair-v1',phase,suite,sampler,arms,source_pins:PINS.source_pins,modelSha256:manifest.modelSha256,tokenizerSha256:manifest.tokenizerSha256,expected_attempts_per_arm:rows.reduce((s,r)=>s+r.options.numSongs,0),runtime:'Node onnxruntime-web WASM; not browser',requires_separate_novelty_proof:true};
+ const header={schema:'rtttl-v1-js-sampler-pair-v1',phase,suite,sampler,arms,source_pins:PINS.source_pins,modelSha256:manifest.modelSha256,tokenizerSha256:manifest.tokenizerSha256,expected_attempts_per_arm:rows.reduce((s,r)=>s+r.options.numSongs,0),runtime:'Node onnxruntime-web WASM; not browser',requires_separate_novelty_proof:true,schedule_sha256:scheduleDigest(rows),known_training_membership:'unknown',novelty_scope:'unavailable',confirmation_seal_required:phase==='confirmation'};
  if(args['--plan']){console.log(JSON.stringify({...header,status:'plan-only'},null,2));return}
- if(phase==='confirmation')throw Error('Final confirmation awaits separately reviewed sealed release protocol; no exploratory override');
+ const runner=cleanRunner();let confirmation=null;
+ if(phase==='confirmation'){
+  if(arms.length!==2)throw Error('Experimental B-policy excluded from confirmation');
+  confirmation=await verifyConfirmationInputs(args,header,runner);
+ }else if(Object.keys(args).some(k=>k.startsWith('--validation-')||k.startsWith('--confirmation-')))throw Error('Unexpected final receipt for development');
+
  const {['--A-source']:a,['--B-source']:b,['--model']:modelDir,['--output']:output}=args;
  if(!a||!b||!modelDir||!output)throw Error('Explicit exact local sources, model, new private output required');
  const target=resolve(output);if(target===root||target.startsWith(root+'/'))throw Error('Private output must be outside source');
- const modules={A:await importPinned(a,'A'),B:await importPinned(b,'B')};
+ const modules={A:await importPinned(a,'A',phase==='confirmation'),B:await importPinned(b,'B',phase==='confirmation')};
  const modelRoot=await realpath(modelDir);if(modelRoot!==resolve(modelDir))throw Error('Model path must be canonical');
  const modelPath=join(modelRoot,'model.onnx'),vocabPath=join(modelRoot,'tokenizer.json');
  const [ms,vs]=await Promise.all([lstat(modelPath),lstat(vocabPath)]);
@@ -113,11 +153,14 @@ async function main(){
  const signal=new AbortController();const stop=()=>signal.abort();process.once('SIGINT',stop);process.once('SIGTERM',stop);
  await mkdir(target,{mode:0o700});const f=await open(join(target,'attempts.jsonl'),'wx',0o600);
  const receipt=await open(join(target,'manifest.json'),'wx',0o600);
+ const intent=await open(join(target,'run-intent.json'),'wx',0o600);
+ try{await intent.write(JSON.stringify({...header,runner_source_commit:runner,confirmation,status:'in_progress',actual_browser:false,device_guard_attested:false,release_authorized:false})+'\n');await intent.sync()}finally{await intent.close()}
+
  try{
   const result=await executePair({rows,arms,modules,tokenizerData,signal:signal.signal,
    infer:async ids=>{const tensor=new ort.Tensor('int64',BigInt64Array.from(ids,BigInt),[1,ids.length]);let p;try{p=await session.run({input_ids:tensor});const v=p.logits;if(v.dims.at(-1)!==940)throw Error('Wrong logits');return Float32Array.from(v.data.subarray(v.data.length-940));}finally{tensor.dispose();if(p)Object.values(p).forEach(v=>v.dispose());}},
    append:async row=>{await f.write(JSON.stringify(row)+'\n');await f.sync();}});
-  await receipt.write(JSON.stringify({...header,...result,status:result.complete?'complete':'incomplete',actual_browser:false,device_guard_attested:false,rank_eligible:false},null,2)+'\n');await receipt.sync();
+  await receipt.write(JSON.stringify({...header,...result,runner_source_commit:runner,confirmation,attempts_sha256:sha(await readFile(join(target,'attempts.jsonl'))),status:result.complete?'complete':'incomplete',actual_browser:false,device_guard_attested:false,rank_eligible:false,release_authorized:false},null,2)+'\n');await receipt.sync();
   console.log(JSON.stringify({complete:result.complete,counts:result.counts}));
   if(!result.complete)process.exitCode=2;
  }finally{await f.close();await receipt.close();await session.release();process.off('SIGINT',stop);process.off('SIGTERM',stop)}

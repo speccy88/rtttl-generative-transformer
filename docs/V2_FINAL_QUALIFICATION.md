@@ -46,3 +46,31 @@ This is explicitly a separate adapter, not the same sampler implementation.
 Legacy additive compound sampling defaults are preserved. Studio guided
 profiles and shipped browser mixed batches are not supported by this fixed
 adapter; no equivalence or release claim. Final authorization remains blocked.
+
+### A/B final pair source (Node WASM, private scalar evidence)
+
+The existing pinned A/B sampler comparison now has a narrow confirmation
+preflight. It requires exact owner-private validation manifest, attempt
+ledger and separate actual guard terminal SHA pins, complete independently
+validated same suite/sampler A/B scalar intent/terminal roster, same runner
+source commit and exact released ONNX/tokenizer/source dependency pins.
+The independently reviewed confirmation seal binds that evidence, current
+source, and exact final schedule. No seal is generated automatically.
+Experimental B-policy is excluded from confirmation. Source A/B commit
+identity is required before final import. The execution remains Node WASM
+only, not browser/WebGPU or measured GPU. No external network/model fetch
+or raw notes in receipts.
+
+After actual guard completion, `web/scripts/aggregate-v1-pair.mjs` reads
+exact private manifest/attempts/terminal files and their SHA pins; final
+aggregation additionally reverifies the prior validation inputs and seal.
+Ledger checks exact alternating intent/terminal pairs, IDs, seeds, prompt
+order, measured scalar fields and independent terminal. Unexpected fields,
+timeouts or extra/missing rows block the complete comparison. Descriptive
+B-minus-A primary failure bootstrap uses paired prompt clusters (whole
+four-song batches for shipped) and includes invalid, degenerate and forced
+ending observations. No independent-song or cross-training-seed significance
+claim. Legacy V1 own-training membership stays unknown, novelty unavailable;
+neither the source nor a JSON waiver establishes originality or release
+authority. Actual A/B validation/final measurements, true browser evidence,
+novelty/rights and all other final requirements remain unfulfilled.
