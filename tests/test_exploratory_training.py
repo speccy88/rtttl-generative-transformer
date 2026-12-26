@@ -31,6 +31,18 @@ def test_plan_declared_nonrelease_and_resume_pin_requirements():
         assert subprocess.run(cmd+["--segment-updates","201"],capture_output=True).returncode!=0
 
 def test_actual_numeric_resume_with_exact_prior_status_checkpoint_and_val(tmp_path):
+    # Exploratory direct-only mode must refuse filesystems without reported
+    # DIO alignment. Standard buffered resume tests remain independent.
+    try:
+        from rtttl_gen.checkpoint_direct import DirectWriter,DirectRefusal
+    except ImportError:pytest.skip("Linux direct I/O unavailable")
+    probe=tmp_path/"direct-probe"
+    try:
+        writer=DirectWriter(probe)
+        try:writer.write(b"numeric");writer.finish()
+        finally:writer.close()
+        probe.unlink()
+    except DirectRefusal as e:pytest.skip("Actual filesystem refuses direct I/O: "+str(e))
     torch.set_num_threads(1)
     train=CompoundDataset([Song("numeric",120,(Event(60,4),Event(64,4))),Song("numeric",121,(Event(61,4),Event(65,4)))],4)
     val=CompoundDataset([Song("numeric",123,(Event(62,4),Event(67,4)))],4)

@@ -28,6 +28,7 @@ def exploratory_config(config,window_count):
 def verify_resume(run,receipt,status_sha,checkpoint_sha):
     """Owned state/index attestations; actual independent terminal checked by outer."""
     from rtttl_gen.compound_training import _owned_file,_read_json,_validate_pointer
+    from rtttl_gen.checkpoint_direct import sha256_owned
     if not all(isinstance(x,str) and SHA.fullmatch(x) for x in (status_sha,checkpoint_sha)):raise ValueError("Exact prior segment and checkpoint pins required")
     f=run/"run.json";_owned_file(f)
     if _read_json(f)!=receipt:raise ValueError("Exploratory run identity drift")
@@ -42,7 +43,7 @@ def verify_resume(run,receipt,status_sha,checkpoint_sha):
     for p in index.values():
         if p is not None:
             _validate_pointer(p,identity);f=run/p["file"];_owned_file(f)
-            if sha_file(f)!=p["sha256"]:raise ValueError("Checkpoint content drift")
+            if sha256_owned(f)!=p["sha256"]:raise ValueError("Checkpoint content drift")
     if index["latest"]["sha256"]!=checkpoint_sha or index["latest"]["step"]!=status["step"] or status.get("latest_checkpoint_sha256")!=checkpoint_sha:
         raise ValueError("Prior checkpoint pointer drift")
     return status["step"]
@@ -57,7 +58,7 @@ def main(argv=None):
     if standard["minimum_real_families"]!=100 or standard["training"]["device"]!="cuda" or standard["training"]["precision"]!="fp16" or not 1<=a.segment_updates<=200:p.error("Exact standard architecture and bounded exploratory updates required")
     if a.resume != bool(a.prior_status_sha256 and a.prior_checkpoint_sha256) or not a.resume and (a.prior_status_sha256 or a.prior_checkpoint_sha256):p.error("Explicit paired prior status/checkpoint pins required for resume only")
     if a.plan:
-        print(json.dumps(dict(schema=SCHEMA,status="plan-only",arm=a.arm,standard_config_sha256=sha_file(cpath),checksums_sha256=CHECKSUMS,stats_sha256=STATS,minimum_real_training_families=60,standard_release_minimum_real_training_families=100,segment_update_limit=a.segment_updates,calendar_limit_seconds=110,release_eligible=False,validation_only=True,private_checkpoint=True,actual_dispatch=False)));return 0
+        print(json.dumps(dict(schema=SCHEMA,status="plan-only",arm=a.arm,standard_config_sha256=sha_file(cpath),checksums_sha256=CHECKSUMS,stats_sha256=STATS,minimum_real_training_families=60,standard_release_minimum_real_training_families=100,segment_update_limit=a.segment_updates,calendar_limit_seconds=110,release_eligible=False,validation_only=True,private_checkpoint=True,checkpoint_io="linux-odirect-sha256-v1",actual_dispatch=False)));return 0
     if not all((a.data,a.run)) or a.checksums_sha256!=CHECKSUMS or a.stats_sha256!=STATS:p.error("Exact nonqualifying corpus and private run required")
     run=a.run.absolute()
     if run.resolve()!=run or run.is_relative_to(ROOT) or not run.name.startswith("exploratory-"+a.arm+"-") or run.exists()!=a.resume:p.error("Distinct private exploratory namespace required")
@@ -66,6 +67,7 @@ def main(argv=None):
     from rtttl_gen.native_fp16_smoke import cuda_memory_identity
     if torch.__version__!="2.13.0+cu126" or torch.version.cuda!="12.6" or not torch.cuda.is_available() or torch.cuda.device_count()!=1 or torch.cuda.get_device_capability(0)!=(7,5) or "sm_75" not in torch.cuda.get_arch_list():p.error("Exact reviewed SM75 CUDA required; no CPU fallback")
     source=clean_source_commit(ROOT)
+    from rtttl_gen.checkpoint_direct import sha256_owned
     from rtttl_gen.compound_training import verified_resource_pilot_corpus,_private_run,run_lock,_atomic_json,_read_json,_owned_file,_validate_pointer,train_core
     if sha_file(a.data/"stats.json")!=STATS:p.error("Exact nonqualifying stats drift")
     train,val,proof=verified_resource_pilot_corpus(a.data,CHECKSUMS)
@@ -84,7 +86,7 @@ def main(argv=None):
         from rtttl_gen.compound_model import CompoundTransformer
         td=CompoundDataset(train,standard["model"]["context_events"],control_dropout=standard["training"]["control_dropout"],seed=seed,augment_semitones=standard["training"]["augment_semitones"]);vd=CompoundDataset(val,standard["model"]["context_events"]);model=CompoundTransformer(**standard["model"]).to(device)
     config,schedule=exploratory_config(standard,len(td))
-    receipt=dict(schema=SCHEMA,arm=a.arm,source_commit=source,standard_config_sha256=sha_file(cpath),config=config,schedule=schedule,corpus=proof,training_real_families=67,training_original_events=7541,validation_real_families=12,validation_original_events=1561,release_eligible=False,official_checkpoint_reuse_forbidden=True,validation_only=True,test_opened=False,parameters=model.parameter_count(),runtime=dict(torch=torch.__version__,cuda=torch.version.cuda,compute=list(torch.cuda.get_device_capability(0))))
+    receipt=dict(schema=SCHEMA,arm=a.arm,source_commit=source,standard_config_sha256=sha_file(cpath),checkpoint_io="linux-odirect-sha256-v1",config=config,schedule=schedule,corpus=proof,training_real_families=67,training_original_events=7541,validation_real_families=12,validation_original_events=1561,release_eligible=False,official_checkpoint_reuse_forbidden=True,validation_only=True,test_opened=False,parameters=model.parameter_count(),runtime=dict(torch=torch.__version__,cuda=torch.version.cuda,compute=list(torch.cuda.get_device_capability(0))))
     run=_private_run(run,create=not a.resume)
     with run_lock(run):
         initial=verify_resume(run,receipt,a.prior_status_sha256,a.prior_checkpoint_sha256) if a.resume else 0
@@ -95,7 +97,7 @@ def main(argv=None):
             interrupted=True
         prev={sig:signal.signal(sig,stop) for sig in (signal.SIGINT,signal.SIGTERM)}
         try:
-            result=train_core(model=model,train=td,val=vd,config=config,run=run,identity=digest(receipt),device=device,stop_after_steps=a.segment_updates,resume=a.resume,stop_requested=lambda:interrupted or time.monotonic()-started>=110,**kwargs)
+            result=train_core(model=model,train=td,val=vd,config=config,run=run,identity=digest(receipt),device=device,stop_after_steps=a.segment_updates,resume=a.resume,stop_requested=lambda:interrupted or time.monotonic()-started>=110,direct_checkpoint_io=True,**kwargs)
         finally:
             for sig,handler in prev.items():signal.signal(sig,handler)
         index_path=run/"state-index.json";_owned_file(index_path);index=_read_json(index_path)
@@ -104,7 +106,7 @@ def main(argv=None):
         for ptr in index.values():
             if ptr is not None:
                 _validate_pointer(ptr,identity);f=run/ptr["file"];_owned_file(f)
-                if sha_file(f)!=ptr["sha256"]:raise ValueError("Checkpoint digest mismatch")
+                if sha256_owned(f)!=ptr["sha256"]:raise ValueError("Checkpoint digest mismatch")
         latest=index["latest"];best=index["best"]
         if latest["step"]!=result["step"] or not initial<=result["step"]<=initial+a.segment_updates:raise ValueError("Exploratory committed update drift")
         vpath=run/"validation-latest.json";v=None

@@ -140,14 +140,19 @@ def run_lock(run):
         if lock.read_text().strip()!=str(os.getpid()):raise RuntimeError("Run lock ownership lost")
         lock.unlink();_fsync_dir(run)
 
-def save_state(run,state,identity,best=False):
+def save_state(run,state,identity,best=False,*,direct=False):
     """Content-addressed owned state, atomic pointer, no arbitrary state input."""
     step=state["step"]
     temp=run/("state-%09d.tmp"%step)
-    fd=os.open(temp,os.O_WRONLY|os.O_CREAT|os.O_EXCL,0o600)
-    with os.fdopen(fd,"wb") as f:
-        torch.save(state,f);f.flush();os.fsync(f.fileno())
-    sha=sha_file(temp)
+    if direct:
+        from .checkpoint_direct import save_direct_state,sha256_owned
+        sha=save_direct_state(temp,state,torch.save)
+        state_hash=sha256_owned
+    else:
+        fd=os.open(temp,os.O_WRONLY|os.O_CREAT|os.O_EXCL,0o600)
+        with os.fdopen(fd,"wb") as f:
+            torch.save(state,f);f.flush();os.fsync(f.fileno())
+        sha=sha_file(temp);state_hash=sha_file
     name="state-%09d-%s.pt"%(step,sha)
     dest=run/name
     if dest.exists():raise ValueError("Duplicate state write refused")
@@ -174,7 +179,7 @@ def save_state(run,state,identity,best=False):
         old=run/previous["file"]
         if not old.exists():continue
         _owned_file(old)
-        if sha_file(old)!=previous["sha256"]:raise ValueError("Superseded state drift; retained")
+        if state_hash(old)!=previous["sha256"]:raise ValueError("Superseded state drift; retained")
         old.unlink();_fsync_dir(run)
     return pointer
 
@@ -182,7 +187,7 @@ def _validate_pointer(p,identity):
     if not isinstance(p,dict) or set(p)!={"schema","identity","step","sha256","file"} or p["schema"]!=SCHEMA or p["identity"]!=identity or type(p["step"]) is not int or p["step"]<0 or not isinstance(p["sha256"],str) or not SHA.fullmatch(p["sha256"]) or p["file"]!="state-%09d-%s.pt"%(p["step"],p["sha256"]):
         raise ValueError("Checkpoint pointer invalid or identity drift")
 
-def load_state(run,identity):
+def load_state(run,identity,*,direct=False):
     pointer_file=run/"state-index.json";_owned_file(pointer_file)
     index=_read_json(pointer_file)
     if not isinstance(index,dict) or set(index)!={"latest","best"}:raise ValueError("Checkpoint index malformed")
@@ -193,15 +198,23 @@ def load_state(run,identity):
     # Root-reviewed runtime must be >=2.6; actual training stack pin external.
     m=re.match(r"^(\d+)\.(\d+)",torch.__version__)
     if not m or tuple(map(int,m.groups()))<(2,6):raise ValueError("Reviewed weights-only loader requires newer PyTorch")
-    held=_owned_file(path)
-    fd=os.open(path,os.O_RDONLY|os.O_NOFOLLOW)
-    with os.fdopen(fd,"rb") as f:
-        current=os.fstat(f.fileno())
-        if (held.st_dev,held.st_ino,held.st_size)!=(current.st_dev,current.st_ino,current.st_size):raise ValueError("Checkpoint replaced during open")
-        h=hashlib.sha256()
-        for block in iter(lambda:f.read(1024*1024),b""):h.update(block)
-        if h.hexdigest()!=p["sha256"]:raise ValueError("Saved checkpoint digest mismatch")
-        f.seek(0);state=torch.load(f,map_location="cpu",weights_only=True)
+    if direct:
+        from .checkpoint_direct import DirectReader,hash_reader,owned_stat
+        held=_owned_file(path)
+        with DirectReader(path) as f:
+            if owned_stat(held)!=owned_stat(f.identity) or hash_reader(f)!=p["sha256"]:raise ValueError("Saved checkpoint digest mismatch")
+            state=torch.load(f,map_location="cpu",weights_only=True)
+            f.verify_unchanged()
+    else:
+        held=_owned_file(path)
+        fd=os.open(path,os.O_RDONLY|os.O_NOFOLLOW)
+        with os.fdopen(fd,"rb") as f:
+            current=os.fstat(f.fileno())
+            if (held.st_dev,held.st_ino,held.st_size)!=(current.st_dev,current.st_ino,current.st_size):raise ValueError("Checkpoint replaced during open")
+            h=hashlib.sha256()
+            for block in iter(lambda:f.read(1024*1024),b""):h.update(block)
+            if h.hexdigest()!=p["sha256"]:raise ValueError("Saved checkpoint digest mismatch")
+            f.seek(0);state=torch.load(f,map_location="cpu",weights_only=True)
     if state.get("identity")!=identity or state.get("step")!=p["step"]:raise ValueError("Checkpoint identity/step mismatch")
     return state
 
@@ -216,7 +229,7 @@ def validate(model,dataset,batch_size,device):
     tot["bits_per_event"]=tot["nll"]/math.log(2)/tot["events"]
     return tot
 
-def train_core(*,model,train,val,config,run,identity,device,stop_after_steps=None,resume=False,stop_requested=lambda:False,loss_fn=compound_loss,collate_fn=collate_compound,validation_fn=validate,group_counts_fn=None,resource_only=False):
+def train_core(*,model,train,val,config,run,identity,device,stop_after_steps=None,resume=False,stop_requested=lambda:False,loss_fn=compound_loss,collate_fn=collate_compound,validation_fn=validate,group_counts_fn=None,resource_only=False,direct_checkpoint_io=False):
     """Caller owns device admission and external guard. CPU used only in tests."""
     t=config["training"];seed=config["seed"];micro=t["microbatch"];acc=t["accumulation"]
     batches=math.ceil(len(train)/micro);updates_per_epoch=math.ceil(batches/acc)
@@ -238,7 +251,7 @@ def train_core(*,model,train,val,config,run,identity,device,stop_after_steps=Non
     random.seed(seed);torch.manual_seed(seed)
     if device.type=="cuda":torch.cuda.manual_seed_all(seed)
     if resume:
-        state=load_state(run,identity)
+        state=load_state(run,identity,direct=direct_checkpoint_io)
         if state["planned"]!=planned:raise ValueError("Schedule identity drift")
         model.load_state_dict(state["model"]);optimizer.load_state_dict(state["optimizer"])
         scheduler.load_state_dict(state["scheduler"]);scaler.load_state_dict(state["scaler"])
@@ -254,7 +267,7 @@ def train_core(*,model,train,val,config,run,identity,device,stop_after_steps=Non
             order_sha256=digest(bucket_order(train,epoch,seed,micro)),model=model.state_dict(),optimizer=optimizer.state_dict(),
             scheduler=scheduler.state_dict(),scaler=scaler.state_dict(),python_rng=random.getstate(),cpu_rng=torch.get_rng_state(),
             cuda_rng=torch.cuda.get_rng_state_all() if device.type=="cuda" else [])
-        return save_state(run,state,identity,best)
+        return save_state(run,state,identity,best,direct=direct_checkpoint_io)
     if not resume and not resource_only:checkpoint()
     def resource_result():
         return dict(status="resource-pilot-complete" if step==200 else "resource-pilot-partial",step=step,planned=planned,standard_planned=standard_planned,events_seen=events_seen,parameters=model.parameter_count(),seconds=time.monotonic()-started,observed_work_events_this_invocation=observed_work_events,resource_only=True,quality_evaluated=False,release_eligible=False,weights_retained=False,checkpoint_retained=False)
