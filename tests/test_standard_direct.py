@@ -21,7 +21,7 @@ def test_preserves_standard_full_schedule_and_closed_cli():
         assert digest(standard)==before and standard["minimum_real_families"]==100
         script=str(ROOT/"scripts/train_standard_direct.py")
         plan=json.loads(subprocess.check_output([sys.executable,"-I","-B",script,"--arm",arm,"--plan"],text=True))
-        assert plan["dataset_approved"] is (arm=="C") and not plan["release_authorized"] and plan["minimum_real_training_families"]==100
+        assert plan["dataset_approved"] is (arm=="D") and not plan["release_authorized"] and plan["minimum_real_training_families"]==100
         assert subprocess.run([sys.executable,"-I","-B",script,"--arm",arm,"--execute"],capture_output=True).returncode!=0
         assert subprocess.run([sys.executable,"-I","-B",script,"--arm",arm,"--plan","--resume"],capture_output=True).returncode!=0
 def make_meta_data(path,n,fixture=False):

@@ -1,4 +1,4 @@
-# Standard C/D direct-checkpoint native training (C corpus sealed)
+# Standard C/D direct-checkpoint native training (D corpus sealed)
 The original C and D training settings remain unchanged, including the
 60-epoch ceiling, native FP16, microbatch 4/accumulation 8, warmup and cosine
 schedule, and validation early stopping. The full planned optimizer schedule
@@ -14,8 +14,8 @@ python -B scripts/train_standard_direct.py --arm C --plan
 python -B scripts/train_standard_direct.py --arm D --plan
 ```
 
-The independent normal release-builder corpus identity for arm C is sealed
-in this review revision. Arm D remains refused. Actual dispatch is still
+The independent normal release-builder corpus identity for arm D is sealed
+in this review revision. Arm C remains refused in this distinct source revision. Actual dispatch is still
 separately authorized only after exact remote source and physical guard review. It must contain at
 least 100 retained independent **real training** families, not total corpus
 families, and pass existing leakage and eligibility checks. Only the seven
@@ -33,7 +33,7 @@ validation counter, and full-schedule/patience/cooperative/update-limit stop
 reason from the unchanged training implementation. The outer guard checks
 these against the exact validation and update ledger. No checkpoint load
 is necessary to infer a stop reason.
-The initial fresh C outer is prepared separately; no actual execution or deployment is authorized by this source.
+The initial fresh D outer is prepared separately; no actual execution or deployment is authorized by this source.
 
 Resume requires exact independently certified previous segment terminal
 with schema `verified-owned-standard-direct-segment-terminal`, matching
