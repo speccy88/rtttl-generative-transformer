@@ -1,4 +1,4 @@
-# Standard C/D matched validation (disabled until independent completion)
+# Standard C/D matched validation (D completed checkpoint sealed; launch not authorized)
 
 Use the existing matched-event likelihood kernel unchanged, with nonoverlapping
 127-original-event windows, reset context, supplied BPM, unknown controls,
@@ -12,10 +12,11 @@ used to select each best checkpoint: this is **not** independent final test,
 a qualified release score, or a V1 improvement claim. A remains disabled.
 
 `python -I -B scripts/evaluate_standard_matched.py --arm C --plan` (or D/A)
-only reports the disabled state. No source-level pin exists yet; CLI-provided
-hashes alone cannot activate. A separately reviewed successor must pin the
-independently certified completed/patience standard C or D terminal, exact
-training source/tree, identity, full immutable ledger, best step/digest/size.
+only reports metadata. D completed 240/240 (60/60 epochs), independent
+terminal SHA2d68259841bd20fc6f0d0ac5fa83c6ab14106ab23e4004bcd254b0ed231f2ebd;
+exact best step232, checkpoint SHAd02ea76d361636ee58658df43754cf338ca0b4aaf2006a632401daf0eeb52a86,
+23,746,939 bytes, fixed training source and ledger. A/C remain disabled in this revision;
+CLI-provided hashes alone cannot activate. Actual D launch remains unapproved.
 Require complete schedule or observed exact patience; no partial, failed,
 exploratory or resumed optimizer checkpoints. Only the selected best state is
 read using same bounded owned O_DIRECT reader and weights_only=True. Do not

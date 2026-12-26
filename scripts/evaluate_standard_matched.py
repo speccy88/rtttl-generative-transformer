@@ -42,9 +42,26 @@ STATS="486238680eb3a46772bd397dbb0958faf10c14bb78d0a1bf1204c9fad005908c"
 CAUSAL="3ee558279b2a91405aece40c9d370acc2f2d2fd4559e6758a4b9ec4b12aa0d88"
 SOURCES={"C":("0214eba2f6d76f56cf6c7a9717583ae9f234ab1f","32214cf8071006b695b60b0c7d232cfdff13e7cb"),"D":("25f7d304b8e9c898b7b81d25b20a9f9c30fe4335","789799577d04806433006d541954e46c817b27c2")}
 CONFIGS={"C":("v1_release_job_2m.json","2b69a6e0667b661ab9e5b16400711d8faed3e4b7cf13136c669a66be4855960c",2009472,"rtttl-v1-release-run-v1"),"D":("compound_job_2m.json","eb1d43740712ec8976d0ac13a7580f9e9a481238aa27162b294e0ba4c47db0b7",1970943,"rtttl-compound-run-v1")}
-# Actual completed standard terminal + best pins must be independently approved
-# in a new reviewed source revision. No CLI override or exploratory admission.
-APPROVED_SELECTION={}
+# Independently certified completed D only, exact best step232. C/A disabled.
+# Review exact source/outer and separately authorize physical launch.
+APPROVED_SELECTION={
+    "D": {
+        "best_sha256": "d02ea76d361636ee58658df43754cf338ca0b4aaf2006a632401daf0eeb52a86",
+        "best_step": 232,
+        "checkpoint_bytes": 23746939,
+        "identity": "6e82f533d3517a4410b23feaeab4698cd520c7921db26c8ea03ac5fa1ebc97db",
+        "ledger": {
+            "best_checkpoint_sha256": "d02ea76d361636ee58658df43754cf338ca0b4aaf2006a632401daf0eeb52a86",
+            "index_sha256": "919c32cfa9ad74adfd99a36170ce123c715f2040fdd7e612fa4da1733a887479",
+            "latest_checkpoint_sha256": "8df57c4bddd3dcec9fe72754cae445702ba4999f07fe23f8aa7d5c136bf060d6",
+            "run_sha256": "a62a575021f8a65126532ce55c9cb844300f4bc6ecea5b1881f4f40619dd265e",
+            "status_sha256": "ab494315886bce15d419a90c283195cf8015c2d66d6990bf98dbe44d69f8a04c",
+            "updates_sha256": "5ef54bdb45b3b38460d3f6ba2ac3cfdfe3ad7668309c202bff7f642e481fe55a",
+            "validation_sha256": "9b40aa4e1284bed0b840c86d85af8f756a873d6b1a0ab4675ee9e66bb52476ff"
+        },
+        "terminal_sha256": "2d68259841bd20fc6f0d0ac5fa83c6ab14106ab23e4004bcd254b0ed231f2ebd"
+    }
+}
 DIRECT_IO="linux-odirect-sha256-v1"
 REPORT="rtttl-standard-matched-validation-v1"
 LEDGER_KEYS={"run_sha256","status_sha256","index_sha256","updates_sha256","validation_sha256","latest_checkpoint_sha256","best_checkpoint_sha256"}
