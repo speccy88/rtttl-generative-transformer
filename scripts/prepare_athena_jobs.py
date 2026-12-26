@@ -68,11 +68,25 @@ def verify_fp32_smoke(smoke,terminal,smoke_sha):
         raise ValueError("Independent native smoke cleanup receipt missing")
     return dict(torch=SM75_TORCH,cuda="12.6",compute_capability=[7,5],fp32_verified=True,fp16_verified=False,smoke_sha256=smoke_sha)
 
+def verified_gpu_memory_identity(smoke):
+    identity=smoke.get("gpu_memory_identity")
+    free=smoke.get("free_gpu_bytes_before")
+    if not isinstance(identity,dict) or set(identity)!={"cuda_total_bytes","device_properties_total_memory_bytes","nvml_total_mib","nvml_used_mib","nvml_free_mib","uuid_match"}:
+        return False
+    total=identity["cuda_total_bytes"]
+    props=identity["device_properties_total_memory_bytes"]
+    return (type(free) is int and type(total) is int and type(props) is int
+            and 6*1024**3<=free<=total==props<=8*1024**3
+            and all(type(identity[k]) is int for k in ("nvml_total_mib","nvml_used_mib","nvml_free_mib"))
+            and identity["nvml_total_mib"]==8192 and 0<=identity["nvml_used_mib"]<=1024
+            and 6144<=identity["nvml_free_mib"]<=8192
+            and (identity["uuid_match"] is True or identity["uuid_match"] is None))
+
 def verify_fp16_smoke(native,smoke,terminal,smoke_sha,source_commit,source_tree):
     """Separate native FP16 receipt and operator terminal; no execution."""
     if not native or native.get("fp32_verified") is not True:
         raise ValueError("Prior native FP32 smoke required")
-    if (not isinstance(smoke,dict) or smoke.get("schema")!="rtttl-native-fp16-smoke-v1"
+    if (not isinstance(smoke,dict) or smoke.get("schema")!="rtttl-native-fp16-smoke-v2"
         or smoke.get("status")!="verified-cuda-fp16-autocast-scaler" or smoke.get("source_commit")!=source_commit
         or smoke.get("source_tree")!=source_tree or smoke.get("torch")!=SM75_TORCH or smoke.get("cuda")!="12.6"
         or smoke.get("compute_capability")!=[7,5] or "sm_75" not in smoke.get("arch_list",[])
@@ -84,7 +98,7 @@ def verify_fp16_smoke(native,smoke,terminal,smoke_sha,source_commit,source_tree)
         or not all(isinstance(x,str) and "_scaled_dot_product" in x for x in smoke["observed_sdpa_aten_operators"])
         or type(smoke.get("peak_allocated_bytes")) is not int or type(smoke.get("peak_reserved_bytes")) is not int
         or not 0<smoke["peak_allocated_bytes"]<=min(smoke["peak_reserved_bytes"],256*1024**2) or smoke["peak_reserved_bytes"]>512*1024**2
-        or type(smoke.get("free_gpu_bytes_before")) is not int or smoke["free_gpu_bytes_before"]<6*1024**3
+        or not verified_gpu_memory_identity(smoke)
         or any(type(smoke.get(k)) not in (int,float) or not math.isfinite(smoke[k]) for k in ("scale_before","scale_after","cpu_reference_loss","cuda_fp16_loss","max_absolute_gradient_error"))
         or smoke["scale_before"]<=0 or smoke["scale_after"]<smoke["scale_before"] or not math.isclose(smoke["cpu_reference_loss"],smoke["cuda_fp16_loss"],abs_tol=.015,rel_tol=.01)):
         raise ValueError("Native FP16 proof unavailable")

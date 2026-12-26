@@ -7,10 +7,12 @@ inputs from external sources, inference/generation or network access.
 from __future__ import annotations
 import copy
 import math
+import re
+import subprocess
 import torch
 from .compound_model import CompoundTransformer,compound_loss
 
-SCHEMA="rtttl-native-fp16-smoke-v1"
+SCHEMA="rtttl-native-fp16-smoke-v2"
 TORCH="2.13.0+cu126"
 CUDA="12.6"
 LOSS_ATOL=.015
@@ -44,6 +46,44 @@ def cpu_reference(model,batch):
         raise ValueError("Nonfinite CPU numerical reference")
     return float(r["loss"].detach()),grads
 
+def cuda_memory_identity(gpu):
+    """Distinguish physical GPU capacity from CUDA's usable memory.
+
+    The independent external watchdog still checks the physical board and
+    its unchanged host/GPU limits. Check actual same-device native values
+    immediately before allocating the tiny fixture.
+    """
+    free,total=torch.cuda.mem_get_info()
+    props=torch.cuda.get_device_properties(gpu)
+    prop_total=props.total_memory
+    if (type(free) is not int or type(total) is not int or type(prop_total) is not int
+            or not MIN_FREE<=free<=total or total!=prop_total or not 0<total<=8*1024**3):
+        raise RuntimeError("Insufficient actual CUDA free-memory proof")
+    try:
+        raw=subprocess.check_output(
+            ["/usr/bin/nvidia-smi","--query-gpu=uuid,compute_cap,memory.total,memory.used,memory.free",
+             "--format=csv,noheader,nounits"],timeout=1,text=True,stderr=subprocess.DEVNULL)
+        rows=raw.strip().splitlines()
+        if len(rows)!=1:raise ValueError()
+        fields=[x.strip() for x in rows[0].split(",")]
+        if len(fields)!=5 or fields[1]!="7.5":raise ValueError()
+        physical,used,nv_free=map(int,fields[2:])
+        if physical!=8192 or not 0<=used<=1024 or not 6144<=nv_free<=8192:raise ValueError()
+        def normalize(v):
+            if isinstance(v,bytes) and len(v)==16:return v.hex()
+            result=str(v).lower().removeprefix("gpu-").replace("-","")
+            if not re.fullmatch(r"[a-f0-9]{32}",result):raise ValueError()
+            return result
+        nv_uuid=normalize(fields[0])
+        uuid=getattr(props,"uuid",None)
+        uuid_match=None if uuid is None else normalize(uuid)==nv_uuid
+        if uuid_match is False:raise ValueError()
+    except (OSError,subprocess.SubprocessError,ValueError,TypeError):
+        raise RuntimeError("Native CUDA physical identity not verified") from None
+    return dict(cuda_total_bytes=total,device_properties_total_memory_bytes=prop_total,
+                nvml_total_mib=physical,nvml_used_mib=used,nvml_free_mib=nv_free,
+                uuid_match=uuid_match),free
+
 def run_native_fp16(*,source_commit,source_tree):
     if torch.__version__!=TORCH or torch.version.cuda!=CUDA:
         raise RuntimeError("Exact approved native CUDA torch build required")
@@ -53,8 +93,7 @@ def run_native_fp16(*,source_commit,source_tree):
     torch.use_deterministic_algorithms(True)
     torch.cuda.manual_seed_all(20261226)
     gpu=torch.device("cuda:0")
-    free,total=torch.cuda.mem_get_info()
-    if total<8*1024**3-256*1024**2 or free<MIN_FREE:raise RuntimeError("Insufficient actual CUDA free-memory proof")
+    memory_identity,free=cuda_memory_identity(gpu)
     torch.cuda.reset_peak_memory_stats(gpu)
     model,batch=fixture();reference_loss,reference_grads=cpu_reference(model,batch)
     model=model.to(gpu).train();batch={k:v.to(gpu) for k,v in batch.items()}
@@ -121,7 +160,7 @@ def run_native_fp16(*,source_commit,source_tree):
             cpu_reference_loss=reference_loss,cuda_fp16_loss=measured_loss,max_absolute_gradient_error=max_grad_error,
             loss_tolerance=dict(atol=LOSS_ATOL,rtol=LOSS_RTOL),gradient_tolerance=dict(atol=GRAD_ATOL,rtol=GRAD_RTOL),
             observed_sdpa_aten_operators=operators,actual_cuda_kernel_timing=False,observed_fp16_modules=sorted(dtype_seen),
-            peak_allocated_bytes=alloc,peak_reserved_bytes=reserved,free_gpu_bytes_before=free,
+            peak_allocated_bytes=alloc,peak_reserved_bytes=reserved,free_gpu_bytes_before=free,gpu_memory_identity=memory_identity,
             guard_terminal_verified=False,training_corpus_used=False,trained_model_output=False)
     finally:
         for h in hooks:h.remove()

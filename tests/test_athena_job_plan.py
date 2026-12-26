@@ -29,14 +29,18 @@ def test_numeric_plan_fixture_prereq_allows_only_proposed_argv_not_launch():
 
 def test_fp16_receipt_requires_actual_device_dtype_optimizer_and_independent_terminal():
     native=dict(fp32_verified=True,fp16_verified=False,smoke_sha256="2"*64)
-    s=dict(schema="rtttl-native-fp16-smoke-v1",status="verified-cuda-fp16-autocast-scaler",source_commit="a"*40,source_tree="b"*40,
+    s=dict(schema="rtttl-native-fp16-smoke-v2",status="verified-cuda-fp16-autocast-scaler",source_commit="a"*40,source_tree="b"*40,
         torch=m.SM75_TORCH,cuda="12.6",compute_capability=[7,5],arch_list=["sm_75"],actual_device="cuda:0",autocast_fp16_verified=True,
         gradient_roster_matched=True,optimizer_updated=True,fp32_optimizer_moments_verified=True,cpu_fp32_reference_matched=True,guard_terminal_verified=False,
         training_corpus_used=False,trained_model_output=False,observed_fp16_modules=["duration","pitch","qkv","stop"],observed_sdpa_aten_operators=["aten::_scaled_dot_product_attention_math"],
-        peak_allocated_bytes=1024,peak_reserved_bytes=2048,free_gpu_bytes_before=7*1024**3,scale_before=1024.,scale_after=1024.,cpu_reference_loss=.1,cuda_fp16_loss=.101,max_absolute_gradient_error=.0001)
+        peak_allocated_bytes=1024,peak_reserved_bytes=2048,free_gpu_bytes_before=8065843200,gpu_memory_identity=dict(cuda_total_bytes=8164212736,device_properties_total_memory_bytes=8164212736,nvml_total_mib=8192,nvml_used_mib=94,nvml_free_mib=7693,uuid_match=True),scale_before=1024.,scale_after=1024.,cpu_reference_loss=.1,cuda_fp16_loss=.101,max_absolute_gradient_error=.0001)
     t=dict(status="verified-owned-fp16-smoke-terminal",scope_absent=True,cgroup_absent=True,global_swapout_delta=0,provisional_sha256="3"*64,prior_fp32_smoke_sha256="2"*64,
         manifest_sha=m.SM75_WHEEL_MANIFEST_SHA,exit_status=0,invocation_id="c"*32,unit="rtttl-v2-fp16-smoke-fixture.service")
     n=m.verify_fp16_smoke(native,s,t,"3"*64,"a"*40,"b"*40)
+    for patch in (dict(cuda_total_bytes=0),dict(device_properties_total_memory_bytes=8*1024**3),dict(uuid_match=False),dict(nvml_total_mib=7800),dict(nvml_free_mib=6000),dict(nvml_used_mib=1025),dict(extra=True)):
+        with pytest.raises(ValueError):m.verify_fp16_smoke(native,dict(s,gpu_memory_identity=dict(s["gpu_memory_identity"],**patch)),t,"3"*64,"a"*40,"b"*40)
+    for bad in (dict(s,free_gpu_bytes_before=6*1024**3-1),dict(s,schema="rtttl-native-fp16-smoke-v1"),dict(s,gpu_memory_identity=None)):
+        with pytest.raises(ValueError):m.verify_fp16_smoke(native,bad,t,"3"*64,"a"*40,"b"*40)
     assert n["fp16_verified"] is True
     for bad in (dict(s,actual_device="cpu"),dict(s,optimizer_updated=False),dict(s,scale_after=1),dict(s,peak_reserved_bytes=1024**3),dict(s,source_tree="f"*40)):
         with pytest.raises(ValueError):m.verify_fp16_smoke(native,bad,t,"3"*64,"a"*40,"b"*40)
