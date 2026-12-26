@@ -12,7 +12,7 @@ def put(p,v,lines=False):
 def test_isolated_plans_and_closed_disabled_execution():
     cmd=[sys.executable,'-I','-B',str(ROOT/'scripts/evaluate_standard_matched.py')]
     for arm in ('A','C','D'):
-        v=json.loads(subprocess.check_output(cmd+['--arm',arm,'--plan'],text=True));assert not v['checkpoint_approved'] and v['windows'] is None and (v['events'],v['endings'])==(1850,19) and not v['actual_execution']
+        v=json.loads(subprocess.check_output(cmd+['--arm',arm,'--plan'],text=True));assert v['checkpoint_approved'] is (arm=='C') and v['windows'] is None and (v['events'],v['endings'])==(1850,19) and not v['actual_execution']
         r=subprocess.run(cmd+['--arm',arm,'--execute','--run','/private/never','--data','/private/never','--output','/private/never','--terminal','/private/never'],capture_output=True,text=True);assert r.returncode==2 and r.stderr=='' and json.loads(r.stdout)==m.withheld('arguments','validation')
     assert m.failure_category(ImportError('/private/secret'))=='import' and 'secret' not in json.dumps(m.withheld('native-import','import'))
 def dataset(tmp,monkeypatch):
