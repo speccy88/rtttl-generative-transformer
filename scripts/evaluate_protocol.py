@@ -58,6 +58,7 @@ def main(argv=None):
     p.add_argument("--selection-seal",type=Path)
     p.add_argument("--device",choices=("cpu","cuda","mps"))
     p.add_argument("--output",type=Path)
+    p.add_argument("--novelty-checksums-sha256",help="Optional exact approved common release-reference checksum receipt; no own-training claim")
     p.add_argument("--compare",type=Path,help="Comparator's private sanitized attempt JSONL; exact roster and settings required")
     args=p.parse_args(argv)
     roster=prompts(args.phase,args.suite)
@@ -106,9 +107,16 @@ def main(argv=None):
     own_reference=checkpoint is not None and checkpoint.get("dataset_sha256",{}).get("train.jsonl")==verified["train.jsonl"] and not checkpoint.get("config",{}).get("data",{}).get("max_train_songs")
     heldout=[song_from_dict(r["song"]) for r in load_records(args.data/("test.jsonl" if split=="final-test" else "val.jsonl"))]
     metrics=predictive_metrics(model,tokenizer,heldout,actual_context,args.device)
+    reference_path=reference=None
+    if args.novelty_checksums_sha256:
+        from rtttl_gen.novelty_gate import common_reference,screen_local
+        reference_path,reference=common_reference(args.data,args.novelty_checksums_sha256)
+        if reference["train_sha256"]!=verified["train.jsonl"]:
+            raise ValueError("Common reference differs from frozen evaluation scope")
     manifest=dict(identity=identity,source_commit=source_commit,artifact_spec=spec,artifact_spec_sha256=digest(spec),arm=args.arm,
         verified_split=verified,selection_seal_sha256=seal_sha,own_training_reference_verified=own_reference,
         runtime=dict(device=args.device,torch=torch.__version__,python=platform.python_version()),
+        novelty_scope="common-reference" if reference else "unavailable",novelty_reference_sha256=digest(reference) if reference else None,
         parameters=sum(v.numel() for v in model.parameters()) if hasattr(model,"parameters") else None,
         context_length=actual_context,predictive=metrics,status="in_progress")
     def write_manifest():
@@ -144,6 +152,9 @@ def main(argv=None):
                     row["common_reference_transposition_match"]=similar["transposition_match"]
                     row["common_reference_similarity"]=similar["score"]
                     if own_reference:row["exact_training_match"]=similar["exact_event_match"]
+                    if reference is not None:
+                        try:row["novelty"]=screen_local(song,reference_path,reference)
+                        except (ValueError,OSError):row["novelty_status"]="reference-unavailable-or-bound-exceeded"
             except Exception:
                 # Never conflate runtime/grader failures with model invalidity.
                 # Preserve observation and stop; outer queue owns watchdog.

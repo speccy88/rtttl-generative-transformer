@@ -230,3 +230,13 @@ src/rtttl_gen/v1_release_training.py
 tests/test_v1_release_training.py
 web/scripts/compare-v1-samplers.mjs
 web/src/compare-v1-samplers.test.js
+docs/V2_NOVELTY_GATE.md
+scripts/verify_novelty_gate.py
+src/rtttl_gen/novelty_gate.py
+tests/test_novelty_gate.py
+docs/V2_ATHENA_JOB_PLAN.md
+scripts/prepare_athena_jobs.py
+tests/test_athena_job_plan.py
+scripts/verify_native_fp16.py
+src/rtttl_gen/native_fp16_smoke.py
+tests/test_native_fp16_smoke.py
