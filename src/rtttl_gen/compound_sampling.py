@@ -41,7 +41,7 @@ def _visible(rows,context):
 @torch.no_grad()
 def sample_compound(model,*,bpm,seed=42,conditions=None,prefix=None,min_events=16,max_events=64,
                     temperature=.8,top_k=20,top_p=.95,repetition_penalty=0.,
-                    max_pitch_run=0,strict_key=False,device="cpu",cancelled=lambda:False):
+                    max_pitch_run=0,strict_key=False,device="cpu",cancelled=lambda:False,comparison_repetition=None):
     """Return in-memory symbolic candidate and scalar diagnostics, no file/audio.
     Stop is sampled independently before pitch truncation. At the length
     ceiling EOS is forced (same definition as historical V1). A supplied
@@ -52,6 +52,13 @@ def sample_compound(model,*,bpm,seed=42,conditions=None,prefix=None,min_events=1
         or not math.isfinite(temperature) or temperature<=0 or not math.isfinite(top_p) or not 0<top_p<=1
         or not math.isfinite(repetition_penalty) or repetition_penalty<0 or type(max_pitch_run) is not int or not 0<=max_pitch_run<=16):
         raise ValueError("Invalid bounded compound decoding settings")
+    if comparison_repetition is not None:
+        if repetition_penalty!=0 or max_pitch_run!=0 or not isinstance(comparison_repetition,dict) or set(comparison_repetition)!={"repetition_penalty","repetition_window","max_pitch_run","max_motif_repeats","max_motif_length"}:
+            raise ValueError("Explicit separate comparison repetition policy required")
+        x=comparison_repetition
+        if type(x["repetition_penalty"]) not in (int,float) or not math.isfinite(x["repetition_penalty"]) or not 1<=x["repetition_penalty"]<=4 or any(type(x[k]) is not int or not lo<=x[k]<=hi for k,lo,hi in (("repetition_window",1,64),("max_pitch_run",0,16),("max_motif_repeats",0,16),("max_motif_length",2,16))) or x["max_motif_repeats"]==1:
+            raise ValueError("Invalid bounded comparison filter")
+        from .generation import repetition_filter
     t=CompoundTokenizer()
     tempo=t.normalized_tempo(bpm);cond=conditions or Conditions()
     if not isinstance(cond,Conditions):raise ValueError("Explicit conditions required")
@@ -65,7 +72,7 @@ def sample_compound(model,*,bpm,seed=42,conditions=None,prefix=None,min_events=1
     previous=next((r[0] for r in reversed(rows) if r[0]!=PITCH_REST),None)
     rng=torch.Generator(device="cpu").manual_seed(seed)
     diagnostics=dict(stop_probability_before_filter_sum=0.,stop_decisions=0,minimum_stop_suppressions=0,
-        pitch_run_blocks=0,penalty_steps=0,forced_eos=False,context_events=model.context_events,generated_events=0)
+        pitch_run_blocks=0,penalty_steps=0,motif_blocks=0,forced_eos=False,context_events=model.context_events,generated_events=0)
     mode_before=model.training;model.eval()
     try:
         for n in range(max_events+1):
@@ -95,6 +102,9 @@ def sample_compound(model,*,bpm,seed=42,conditions=None,prefix=None,min_events=1
             if max_pitch_run and len(recent)>=max_pitch_run and len(set(recent[-max_pitch_run:]))==1:
                 if recent[-1] in allowed:
                     allowed.remove(recent[-1]);diagnostics["pitch_run_blocks"]+=1
+            if comparison_repetition is not None:
+                logits,allowed,counts=repetition_filter(logits,allowed,[r[0] for r in rows],**comparison_repetition)
+                for key,value in counts.items():diagnostics[key]+=value
             pitch=_draw(_probs(logits,temperature,top_k,top_p,allowed),rng)
             state=out["states"][:,-1:,:]
             chosen=torch.tensor([[pitch]],dtype=torch.long,device=device)

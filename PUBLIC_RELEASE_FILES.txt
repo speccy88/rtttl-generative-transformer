@@ -259,3 +259,6 @@ tests/test_editor_native_fp16_smoke.py
 scripts/prepare_final_qualification.py
 tests/test_final_qualification_plan.py
 docs/V2_FINAL_QUALIFICATION.md
+scripts/evaluate_compound.py
+src/rtttl_gen/compound_final.py
+tests/test_compound_final.py
